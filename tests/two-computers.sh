@@ -55,7 +55,7 @@ git -C "$t/up/yt" add -A; git -C "$t/up/yt" commit -qm x
 
 # Desktop
 d=$t/desk/.config; mkdir -p "$d/hypr" "$d/omarchy/plugins/"{me.weather,acme.mixer} "$d/omarchy/hooks/post-boot.d" "$d/mise"
-printf 'btop\nkrita\nnvidia-utils\ngone\n' >"$t/desk/pkgs"
+printf 'example-app\nexample-paint\nnvidia-example\ngone\n' >"$t/desk/pkgs"
 git clone -q https://plugins.test/yt "$d/omarchy/plugins/acme.music"
 git -C "$d/omarchy/plugins/acme.music" remote set-url origin https://me:tok3n@plugins.test/yt
 echo '{"id":"me.weather"}' >"$d/omarchy/plugins/me.weather/manifest.json"
@@ -70,7 +70,7 @@ printf '#!/bin/sh\n' >"$d/omarchy/hooks/post-boot.d/hi"; chmod +x "$d/omarchy/ho
 
 on desk init desktop "$t/hub.git" >/dev/null
 o=$(on desk publish --dry-run)
-has "$o" "[x] package:btop"; has "$o" "[ ] package:nvidia-utils"; has "$o" "[ ] file:.config/hypr/monitors.lua"
+has "$o" "[x] package:example-app"; has "$o" "[ ] package:nvidia-example"; has "$o" "[ ] file:.config/hypr/monitors.lua"
 has "$o" "Held back: file:.config/mise/config.toml"
 on desk publish --yes >/dev/null
 on desk custom dictate 'test -e ~/dictate' 'touch ~/dictate' >/dev/null
@@ -81,19 +81,19 @@ none tok3n "$s"; none abcd1234 "$s"
 
 # Laptop: same starting settings as a fresh install, its own choices
 l=$t/lap/.config; mkdir -p "$l/hypr" "$l/omarchy/plugins"
-echo btop >"$t/lap/pkgs"; echo 'kb=de' >"$l/hypr/input.lua"; echo '{}' >"$l/omarchy/shell.json"
+echo example-app >"$t/lap/pkgs"; echo 'kb=de' >"$l/hypr/input.lua"; echo '{}' >"$l/omarchy/shell.json"
 on lap init laptop "$t/hub.git" >/dev/null
-has "$(on lap status)" "package:krita: not decided"
+has "$(on lap status)" "package:example-paint: not decided"
 has "$(on lap apply --yes)" "everything on its list"
-on lap want package:krita package:gone plugin:acme.music folder:.config/omarchy/plugins/me.weather custom:dictate \
+on lap want package:example-paint package:gone plugin:acme.music folder:.config/omarchy/plugins/me.weather custom:dictate \
   file:.config/hypr/input.lua file:.config/hypr/autostart.lua file:.config/omarchy/shell.json \
   file:.config/omarchy/hooks/post-boot.d/hi >/dev/null
 on lap skip custom:dictate folder:.config/omarchy/plugins/acme.mixer >/dev/null
-o=$(on lap apply --dry-run); has "$o" "Install  package:krita"; has "$o" "Replace  file:.config/hypr/input.lua"; hasnt "$o" dictate
+o=$(on lap apply --dry-run); has "$o" "Install  package:example-paint"; has "$o" "Replace  file:.config/hypr/input.lua"; hasnt "$o" dictate
 [[ $(cat "$l/hypr/input.lua") == kb=de ]]
 rc=0; o=$(on lap apply --yes) || rc=$?
 [[ $rc == 1 ]]; has "$o" "package:gone: did not install"
-grep -qx krita "$t/lap/pkgs"
+grep -qx example-paint "$t/lap/pkgs"
 [[ $(cat "$l/hypr/input.lua") == kb=us ]]
 [[ $(cat "$t/lap/.local/state/omarchy-roster/backups/1/.config/hypr/input.lua") == kb=de ]]
 [[ $(cat "$l/hypr/autostart.lua") == 'bt()' ]]
@@ -116,11 +116,11 @@ cd "$s"; sed -i 's#.config/hypr/input.lua#../../etc/x#' catalog.json
 if on desk status >/dev/null 2>&1; then echo "tampered list was accepted"; exit 1; fi
 
 # A public repo is refused, and the GitHub route makes a private one
-mkdir -p "$t/solo/.config/hypr"; echo btop >"$t/solo/pkgs"; git init -q --bare "$t/up/data"
+mkdir -p "$t/solo/.config/hypr"; echo example-app >"$t/solo/pkgs"; git init -q --bare "$t/up/data"
 if o=$(on solo init solo https://github.com/me/open 2>&1); then echo "public repo was accepted"; exit 1; fi
 has "$o" "is public"; [[ ! -e $t/solo/.config/omarchy-roster ]]
 on solo init solo >/dev/null; on solo publish --yes >/dev/null
 touch "$t/solo/made"; if VIS=PUBLIC on solo connect >/dev/null 2>&1; then echo "public data repo was accepted"; exit 1; fi
 rm "$t/solo/made"; on solo connect >/dev/null; [[ -e $t/solo/made ]]
-git -C "$t/up/data" show main:catalog.json | grep -q btop
+git -C "$t/up/data" show main:catalog.json | grep -q example-app
 echo "two-computers: ok"
