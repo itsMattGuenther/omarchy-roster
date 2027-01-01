@@ -78,6 +78,8 @@ o=$(on desk publish --dry-run)
 has "$o" "[x] package:example-app"; has "$o" "[ ] package:nvidia-example"; has "$o" "[ ] file:.config/hypr/monitors.lua"
 has "$o" "Held back: file:.config/mise/config.toml"
 has "$o" "[x] plugin:acme.music  (with your edits)"; has "$o" "[ ] package:python-example"; has "$o" "Not shown: 1 system"
+mkdir -p "$t/desk/.local/share/applications"; printf '[Desktop Entry]\nName=Model Vault\nExec=omarchy-launch-webapp https://example.com\n[Desktop Action x]\nName=Wrong\n' >"$t/desk/.local/share/applications/vault.desktop"
+[[ $(on desk publish --json | jq -c '[.by_hand[] | select(.what == "web app") | .name]') == '["Model Vault"]' ]]
 [[ $(on desk publish --json | jq -c '[(.items[] | select(.id == "package:example-app") | .ticked), (.held | length > 0), .system]') == '[true,true,1]' ]]
 hasnt "$o" package:sudo; hasnt "$o" stock-app; hasnt "$o" foot.ini; has "$(on desk publish --dry-run --all)" "[ ] package:sudo"
 [[ $(git -C "$d/omarchy/plugins/acme.music" status --porcelain | wc -l) == 2 ]]

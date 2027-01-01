@@ -165,7 +165,7 @@ fn sidebar(s: App, mut v: ui.View<Msg>) {
                     v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot })
                 }
                 let c = r.counts()
-                let now: str = if c.unsent() > 0 { "${plural(c.unsent(), "change", "changes")} not shared yet" }
+                let now: str = if c.unsent() > 0 { "${plural(c.unsent(), "change", "changes")} not sent yet" }
                     else if c.apply > 0 { "${plural(c.apply, "update", "updates")} to apply" } else { "In step with ${r.home()}" }
                 line(mut v, "t", if s.busy { "Checking" } else if !(s.trouble is .None) { "Could not check" } else if r.fresh { now } else { "Offline, last known list" }, p.dim, 11.5, PLAIN)
             }
@@ -173,16 +173,17 @@ fn sidebar(s: App, mut v: ui.View<Msg>) {
         let n: [u64; 4] = [0, 0, 0, 0]
         for i in r.items { n[group_of(i.kind)] += 1 }
         let c = r.counts()
-        side_title(s, mut v, "h1", "On this computer")
-        nav(s, mut v, "waiting", "󰚰", "Waiting", c.total(), true, .Waiting)
+        let hub = r.place == "GitHub"
+        side_title(s, mut v, "h2", if hub { "Send to GitHub" } else { "Send to the shared list" })
+        nav(s, mut v, "share", "󰍹", "This computer", c.unsent(), true, .Share)
+        v.spacer("gap", .Fill, .Fixed(18.0))
+        side_title(s, mut v, "h1", if hub { "Get from GitHub" } else { "Get from the shared list" })
+        nav(s, mut v, "waiting", "󰚰", "New and updates", c.apply + c.fresh, true, .Waiting)
         nav(s, mut v, "all", "󰒺", "Everything", r.items.len(), false, .All)
         nav(s, mut v, "g0", "󰐱", "Plugins, themes", n[0], false, .Group(0))
         nav(s, mut v, "g1", "󰒓", "Settings", n[1], false, .Group(1))
         nav(s, mut v, "g2", "󰀻", "Apps", n[2], false, .Group(2))
         if n[3] > 0 { nav(s, mut v, "g3", "󰏗", "Other", n[3], false, .Group(3)) }
-        v.spacer("gap", .Fill, .Fixed(18.0))
-        side_title(s, mut v, "h2", "For your other computers")
-        nav(s, mut v, "share", "󰕒", "Share from here", c.publish, false, .Share)
         v.spacer("push", .Fill, .Fill)
         if !slim(v) { v.col("others", ui.Box { pad: ui.Insets { left: 18.0, top: 14.0, right: 14.0, bottom: 18.0 }, gap: 9.0 }) { mut v =>
             word(mut v, "h", "Computers", p.faint, 11.0, BOLD)
@@ -255,7 +256,7 @@ fn item_row(s: App, r: Row, mut v: ui.View<Msg>) {
         }
         if s.edits.is_empty() && !s.busy && (r.todo == "decide" || r.todo == "publish") {
             button(mut v, p, "take", "Use shared copy", .Quiet, .Take(r.id.clone()))
-            button(mut v, p, "keep", "Share mine", .Plain, .Keep(r.id.clone()))
+            button(mut v, p, "keep", "Send mine", .Plain, .Keep(r.id.clone()))
         } else {
             let tag = tag_of(r, s.edits)
             let c = if changed || r.todo == "apply" || r.is_new() { p.accent } else if r.todo.is_empty() { p.faint } else { p.warn }
@@ -283,8 +284,8 @@ fn main_side(s: App, mut v: ui.View<Msg>) {
     v.col("main", ui.Box { h: .Fill }) { mut v =>
         if s.page is .Share { share_page(s, mut v); return }
         let c = s.counts()
-        let title: str = match s.page { .Waiting => "Waiting", .Group(g) => GROUPS[g], _ => "Everything" }
-        header(s, mut v, title, if s.page is .Waiting { "What changed, and what is new" } else { "What this computer uses from the shared list" })
+        let title: str = match s.page { .Waiting => "New and updates", .Group(g) => GROUPS[g], _ => "Everything" }
+        header(s, mut v, title, if s.page is .Waiting { "From your other computers, for this one" } else { "Tick what this computer should have" })
         let parts = s.parts()
         if parts.is_empty() {
             v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
@@ -364,22 +365,40 @@ fn footer(s: App, c: Counts, mut v: ui.View<Msg>) {
     }
 }
 
-fn offer_row(s: App, i: Offer, mut v: ui.View<Msg>) {
+fn offer_row(s: App, i: Offer, open: bool, mut v: ui.View<Msg>) {
     let p = s.colors
-    let title = title_of(i.kind, i.name)
     let on = s.picks.contains(i.id)
-    let st = v.style(ui.Style { hover_bg: .Some(ui.Color.mix_srgb(p.bg, p.text, 0.05)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(14.0, 0.0), border_w: 1.0, border: .Some(ui.Color.clear()), pressed_border: .Some(p.accent) })
+    let bright = on || !open || i.ticked
+    let lit = on && i.tag == "new"
+    let st = v.style(ui.Style {
+        bg: .Some(if lit { ui.Color.mix_srgb(p.bg, p.accent, 0.09) } else { ui.Color.clear() })
+        hover_bg: .Some(if open { ui.Color.mix_srgb(p.bg, p.text, 0.05) } else { ui.Color.clear() })
+        pad: ui.Insets.xy(14.0, 0.0), border_w: 1.0, border: .Some(ui.Color.clear()), pressed_border: .Some(p.accent)
+    })
     v.row(i.id, ui.Box { h: .Fixed(50.0), align: .Center, gap: 14.0, style: st }) { mut v =>
-        v.on_click(.FlipOffer(i.id.clone()))
-        box_mark(mut v, p, on)
+        if open {
+            v.on_click(.FlipOffer(i.id.clone()))
+            box_mark(mut v, p, on)
+        } else {
+            let g = v.style(ui.Style { color: .Some(if i.tag == "sent" { p.good } else { p.warn }), font: ui.Font { align: .Center, ..ui.Font.sized(17.0, PLAIN) } })
+            v.text_box("box", if i.tag == "sent" { "󰅠" } else { "󰅢" }, .Fixed(18.0), .Fixed(26.0), g)
+        }
         picture(mut v, p, glyph_of(i.kind, i.name), on)
-    v.col("names", ui.Box { gap: 1.0 }) { mut v =>
-            line(mut v, "t", title, if on { p.text } else { p.dim }, 13.0, PLAIN)
+        v.col("names", ui.Box { gap: 1.0 }) { mut v =>
+            line(mut v, "t", title_of(i.kind, i.name), if bright { p.text } else { p.dim }, 13.0, PLAIN)
             let note: str = kind_word(i.kind, i.name)
             if !i.note.is_empty() { note.push(", ${i.note}") }
             line(mut v, "k", note, p.faint, 11.0, PLAIN)
         }
-        word(mut v, "tag", if i.tag == "new" { "" } else if i.tag == "edited here" { i.tag } else { "edited in two places" }, if i.tag == "new" { p.faint } else { p.warn }, 11.5, PLAIN)
+        let home: str = if s.report is .Some(r) && r.place == "GitHub" { "GitHub" } else { "the list" }
+        let (tag, c) = match i.tag {
+            "new" => (if on { "will be sent" } else { "" }, p.accent),
+            "sent" => ("on $home", p.good),
+            "older" => ("newer on $home", p.warn),
+            "edited here" => (if on { "will be sent" } else { "changed here" }, p.warn),
+            _ => ("edited in two places", p.warn),
+        }
+        if !tag.is_empty() { word(mut v, "tag", tag, c, 11.5, PLAIN) }
     }
 }
 
@@ -412,7 +431,7 @@ fn flow(s: App, mut v: ui.View<Msg>) {
     let unsent = r.counts().unsent() > 0
     v.row("flow", ui.Box { w: .Fixed(std.f32.min(820.0, v.vp().w - if slim(v) { 112.0 } else { 292.0 })), align: .Center }) { mut v =>
         stop(s, mut v, "me", "󰍹", "This computer", r.computer)
-        arrow(mut v, p, "a1", "you share", if unsent { p.warn } else { p.good })
+        arrow(mut v, p, "a1", "you send", if unsent { p.warn } else { p.good })
         stop(s, mut v, "hub", if place == "GitHub" { "󰊤" } else { "󰉋" }, place, "${plural(r.items.len(), "item", "items")}${if r.place == "GitHub" { ", private" } else { "" }}")
         arrow(mut v, p, "a2", "they pick", p.dim)
         stop(s, mut v, "they", "󰌢", if slim(v) { "Others" } else { "Your others" }, if others.is_empty() { "none set up yet" } else { listed(others) })
@@ -433,19 +452,56 @@ fn share_state(s: App, o: Offers, mut v: ui.View<Msg>) {
         v.row("now", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
             sign(mut v, if calm { "󰄬" } else { "󰕒" }, c, 20.0)
             v.col("t", ui.Box { gap: 3.0 }) { mut v =>
-                let text: str = if first { "Nothing is shared yet." }
-                    else if calm { "All ${r.items.len()} shared items match ${r.home()}." }
-                    else { "${plural(changed, "shared item", "shared items")} changed here. Not on ${r.home()} yet." }
+                let hub = if r.place.is_empty() { "the shared list" } else { r.home() }
+                let extra: u64 = 0
+                for i in o.items { if i.tag == "new" && i.ticked { extra += 1 } }
+                let text: str = if first { "Nothing from here is on $hub yet." }
+                    else if changed > 0 { "${plural(changed, "item", "items")} changed here since you last sent ${if changed == 1 { "it" } else { "them" }}." }
+                    else { "${plural(r.items.len(), "item is", "items are")} on $hub and up to date." }
+                let next: str = if first || changed > 0 { "Nothing is sent by itself. Check the ticks, then press Send." }
+                    else if extra > 0 { "${plural(extra, "more item is", "more items are")} only on this computer. Tick what to send." }
+                    else { "Change or install something, and it shows up here to send." }
                 line(mut v, "a", text, p.text, 13.0, BOLD)
-                line(mut v, "b", if calm { "Nothing to do. To add more, tick it and press Share." } else { "Nothing is sent by itself. Check the ticks, then press Share." }, p.dim, 12.0, PLAIN)
+                line(mut v, "b", next, p.dim, 12.0, PLAIN)
             }
+        }
+    }
+}
+
+fn loose_rows(s: App, o: Offers, mut v: ui.View<Msg>) {
+    let p = s.colors
+    let loose: Vec<Loose> = []
+    for l in o.by_hand { if matches(l.name, l.what, s.query) { loose.push(l.clone()) } }
+    if !loose.is_empty() {
+        v.row("h loose", ui.Box { h: .Fixed(36.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+            word(mut v, "t", "Installed by hand, cannot be sent from here yet", p.dim, 11.5, BOLD)
+            word(mut v, "n", "${loose.len()}", p.faint, 11.5, PLAIN)
+        }
+        let n: u64 = 0
+        while n < loose.len() {
+            v.row("loose $n", ui.Box { gap: 20.0 }) { mut v =>
+                for at in n..n + s.across {
+                    if at >= loose.len() { v.spacer("none $at", .Fill, .Fixed(1.0)); continue }
+                    v.row("i $at", ui.Box { h: .Fixed(44.0), align: .Center, gap: 14.0, pad: ui.Insets.xy(15.0, 0.0) }) { mut v =>
+                        let g = v.style(ui.Style { color: .Some(p.faint), font: ui.Font { align: .Center, ..ui.Font.sized(17.0, PLAIN) } })
+                        v.text_box("box", "󰅣", .Fixed(18.0), .Fixed(26.0), g)
+                        picture(mut v, p, if loose[at].what == "web app" { "󰖟" } else if loose[at].what == "app" { "󰀻" } else { "󰆍" }, false)
+                        v.col("names", ui.Box { gap: 1.0 }) { mut v =>
+                            line(mut v, "t", loose[at].name, p.dim, 13.0, PLAIN)
+                            line(mut v, "k", "${loose[at].what[0..1].upper()}${loose[at].what[1..loose[at].what.len()]}", p.faint, 11.0, PLAIN)
+                        }
+                    }
+                }
+            }
+            n += s.across
         }
     }
 }
 
 fn share_page(s: App, mut v: ui.View<Msg>) {
     let p = s.colors
-    header(s, mut v, "Share from here", "Offer this computer's apps and settings to your other computers")
+    let hub: str = if s.report is .Some(r) { r.home() } else { "the shared list" }
+    header(s, mut v, "This computer", "What you installed or changed here, and whether it is on $hub")
     let .Some(o) = s.offers else {
         v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 18.0 }) { mut v =>
             if s.busy || !s.queue.is_empty() {
@@ -461,7 +517,9 @@ fn share_page(s: App, mut v: ui.View<Msg>) {
     }
     share_state(s, o, mut v)
     v.scroll("list", ui.Box { h: .Fill, pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 20.0 } }) { mut v =>
+        let told = false
         for part in s.offer_parts() {
+            if part.title.starts_with("Best left out") { loose_rows(s, o, mut v); told = true }
             v.row("h ${part.title}", ui.Box { h: .Fixed(36.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
                 word(mut v, "t", part.title, p.dim, 11.5, BOLD)
                 word(mut v, "n", "${part.rows.len()}", p.faint, 11.5, PLAIN)
@@ -470,14 +528,15 @@ fn share_page(s: App, mut v: ui.View<Msg>) {
             while n < part.rows.len() {
                 v.row("l ${part.rows[n].id}", ui.Box { gap: 20.0 }) { mut v =>
                     for at in n..n + s.across {
-                        if at < part.rows.len() { offer_row(s, part.rows[at], mut v) } else { v.spacer("none $at", .Fill, .Fixed(1.0)) }
+                        if at < part.rows.len() { offer_row(s, part.rows[at], part.open, mut v) } else { v.spacer("none $at", .Fill, .Fixed(1.0)) }
                     }
                 }
                 n += s.across
             }
         }
+        if !told { loose_rows(s, o, mut v) }
         if !o.held.is_empty() {
-            v.row("h held", ui.Box { h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v => word(mut v, "t", "Cannot be shared", p.dim, 11.5, BOLD) }
+            v.row("h held", ui.Box { h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v => word(mut v, "t", "Cannot be sent", p.dim, 11.5, BOLD) }
             for h in o.held {
                 v.col(h.id, ui.Box { gap: 2.0, pad: ui.Insets.xy(14.0, 7.0) }) { mut v =>
                     line(mut v, "t", h.id, p.dim, 12.5, PLAIN)
@@ -486,10 +545,9 @@ fn share_page(s: App, mut v: ui.View<Msg>) {
             }
         }
     }
-    if o.items.is_empty() { return }
     let n = s.picks.len()
-    bar(s, mut v, if n == 0 { "Nothing ticked" } else { "${plural(n, "item", "items")} to send to ${if s.report is .Some(r) { r.home() } else { "the shared list" }}" }, if n == 0 { p.dim } else { p.text }) { mut v =>
-        if n == 0 { off_button(mut v, p, "off", "Share") } else { button(mut v, p, "go", "Share ${plural(n, "item", "items")}", .Main, .Share) }
+    bar(s, mut v, if n == 0 { "Nothing ticked" } else { "${plural(n, "item", "items")} ticked. Your other computers can then install ${if n == 1 { "it" } else { "them" }}." }, if n == 0 { p.dim } else { p.text }) { mut v =>
+        if n == 0 { off_button(mut v, p, "off", "Send to $hub") } else { button(mut v, p, "go", "Send ${n} to $hub", .Main, .Share) }
     }
 }
 
@@ -601,7 +659,7 @@ fn welcome(s: App, mut v: ui.View<Msg>) {
             }
             v.col("t", ui.Box { gap: 6.0 }) { mut v =>
                 line(mut v, "a", "Set up this computer", p.text, 20.0, BOLD)
-                line(mut v, "b", "Share from one, pick on the others. GitHub is in between.", p.dim, 12.5, PLAIN)
+                line(mut v, "b", "Send from one, get on the others. GitHub is in between.", p.dim, 12.5, PLAIN)
             }
             let field = v.style(ui.Style { bg: .Some(p.raised), border_w: 1.0, border: .Some(p.line), pressed_border: .Some(p.accent), pad: ui.Insets.xy(14.0, 0.0), color: .Some(p.text), caret_ink: .Some(p.accent), font: ui.Font.sized(13.0, PLAIN) })
             v.col("name", ui.Box { gap: 6.0 }) { mut v =>

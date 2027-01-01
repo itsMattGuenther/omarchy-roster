@@ -91,7 +91,7 @@ pub fn App.check(mut s: App) {
 }
 
 pub fn App.look(mut s: App) {
-    s.offers = .None
+    for t in s.queue { if t.kind is .Offers { return } }
     s.task(.Offers, ["publish", "--json"])
 }
 
@@ -132,6 +132,7 @@ pub fn App.lines(s: App) -> Vec<Vec<str>> {
     let lists: Vec<Vec<str>> = []
     if s.page is .Share {
         for part in s.offer_parts() {
+            if !part.open { continue }
             let ids: Vec<str> = []
             for i in part.rows { ids.push(i.id.clone()) }
             lists.push(ids)
@@ -146,20 +147,38 @@ pub fn App.lines(s: App) -> Vec<Vec<str>> {
     lines_of(lists, s.across)
 }
 
-pub struct OfferPart { pub title: str, pub rows: Vec<Offer> }
+/// `open` is false for items that are already sent.
+pub struct OfferPart { pub title: str, pub open: bool, pub rows: Vec<Offer> }
 
-/// What could be shared: changed items first, then new ones, then what is normally left out.
+/// Everything on this computer: what was changed or never sent first, then what is already on the shared list.
 pub fn App.offer_parts(s: App) -> Vec<OfferPart> {
     let out: Vec<OfferPart> = []
     let .Some(o) = s.offers else { return out }
-    let titles: [str; 3] = ["Changed here since you shared it", "Only on this computer, not on the shared list", "Best left out: for this hardware, or installed along with something else"]
-    for n in 0..3u64 {
+    let .Some(r) = s.report else { return out }
+    let all = o.items.clone()
+    for i in r.items {
+        let known = false
+        for x in o.items { if x.id == i.id { known = true } }
+        if known || i.state == "not here yet" { continue }
+        let tag: str = if i.here { "sent" } else if i.todo == "apply" || !i.want { "older" } else { "edited here" }
+        all.push(Offer { id: i.id.clone(), kind: i.kind.clone(), name: i.name.clone(), note: i.note.clone(), tag, ticked: false })
+    }
+    let titles: Vec<str> = [
+        "Changed here, not sent yet", "Not on ${r.home()}",
+        "Plugins and themes", "Settings", "Apps", "Other",
+        "Best left out: for this hardware, or installed along with something else",
+    ]
+    for n in 0..7u64 {
         let rows: Vec<Offer> = []
-        for i in o.items {
-            let at: u64 = if i.tag != "new" { 0 } else if i.ticked { 1 } else { 2 }
+        for i in all {
+            let at: u64 = match i.tag {
+                "sent" | "older" => 2 + group_of(i.kind),
+                "new" => if i.ticked { 1 } else { 6 },
+                _ => 0,
+            }
             if at == n && matches(title_of(i.kind, i.name), i.id, s.query) { rows.push(i.clone()) }
         }
-        if !rows.is_empty() { out.push(OfferPart { title: titles[n].clone(), rows }) }
+        if !rows.is_empty() { out.push(OfferPart { title: titles[n].clone(), open: n < 2 || n == 6, rows }) }
     }
     out
 }
@@ -221,7 +240,7 @@ pub fn App.update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.cursor = ""
             if p is .Share && s.offers.is_none() { s.look() }
         }
-        .Refresh => if s.page is .Share { s.look() } else { s.check() },
+        .Refresh => s.check(),
         .Search(q) => { s.query = q; s.cursor = "" }
         .Flip(id) => if row_of(s, id) is .Some(r) { flip(r, mut s.edits) },
         .FlipOffer(id) => {
@@ -262,11 +281,11 @@ pub fn App.update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             change(mut s, .Apply, "Applying ${plural(rows.len(), "update", "updates")}", words)
         }
         .Take(id) => change(mut s, .Apply, "Taking the shared copy", ["apply", "--yes", id.clone()]),
-        .Keep(id) => change(mut s, .Publish, "Sharing your version", ["publish", "--yes", id.clone()]),
+        .Keep(id) => change(mut s, .Publish, "Sending your version", ["publish", "--yes", id.clone()]),
         .Share => if !s.picks.is_empty() {
             let words: Vec<str> = ["publish", "--yes"]
             for id in s.picks { words.push(id.clone()) }
-            change(mut s, .Publish, "Sharing ${plural(s.picks.len(), "item", "items")}", words)
+            change(mut s, .Publish, "Sending ${plural(s.picks.len(), "item", "items")}", words)
         },
         .Undo => s.task(.UndoPlan, ["undo", "--dry-run"]),
         .UndoNow => change(mut s, .Undo, "Putting files back", ["undo", "--yes"]),
@@ -308,7 +327,11 @@ pub fn App.finish(mut s: App, o: Outcome) {
             let got: Option<Report> = if o.ok { try std.json.decode<Report>(o.out) } else { .None }
             if got is .Some(r) {
                 s.trouble = .None
+                let begin = s.report.is_none()
                 s.report = .Some(r.clone())
+                // The first page is what there is to do: pick from the others, or send from here.
+                if begin && r.counts().apply + r.counts().fresh == 0 { s.page = .Share }
+                if s.page is .Share { s.look() }
                 if s.outside > 0 && r.counts().apply == 0 {
                     s.outside = 0
                     s.note = ""
@@ -326,10 +349,15 @@ pub fn App.finish(mut s: App, o: Outcome) {
         .Offers => {
             let got: Option<Offers> = if o.ok { try std.json.decode<Offers>(o.out) } else { .None }
             if got is .Some(f) {
-                s.picks = []
-                // Once a list exists, something new may have been left out on purpose.
+                // Once a list exists, something new may have been left out on purpose. Ticks survive a second look.
                 let first = if s.report is .Some(r) { r.items.is_empty() } else { true }
-                for i in f.items { if i.ticked && (first || i.tag != "new") { s.picks.push(i.id.clone()) } }
+                let picks: Vec<str> = []
+                for i in f.items {
+                    let seen = false
+                    if s.offers is .Some(was) { for x in was.items { if x.id == i.id { seen = true } } }
+                    if if seen { s.picks.contains(i.id) } else { i.ticked && (first || i.tag != "new") } { picks.push(i.id.clone()) }
+                }
+                s.picks = picks
                 s.offers = .Some(f.clone())
             } else { s.note = complaint(o.err) }
         }
@@ -338,10 +366,10 @@ pub fn App.finish(mut s: App, o: Outcome) {
             s.take_log(o.out)
             s.worked = o.ok
             if !o.ok && !o.err.is_empty() { s.log.push(complaint(o.err)) }
-            if o.ok && o.kind is .Publish { s.log.push("Your other computers now find this under Waiting.") }
+            if o.ok && o.kind is .Publish { s.log.push("Your other computers find this under New and updates.") }
             s.sheet = .Finished
             s.offers = .None
-            if s.page is .Share { s.look() }
+            s.picks = []
         }
         .UndoPlan => {
             s.take_log(o.out)

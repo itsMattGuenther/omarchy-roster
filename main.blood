@@ -282,7 +282,9 @@ priv fn cmd_publish(c: Ctx, omarchy: str, only: Vec<str>, dry: bool, yes: bool, 
                 tag: tags[i].clone(), ticked: ticked.contains(labels[i]),
             })
         }
-        out(std.json.encode(Offers { items: rows, held, system: hidden }))
+        let loose: Vec<Loose> = []
+        for l in by_hand(c.home, omarchy) { if find_item(cat.items, "custom:${std.text.ascii_lower_str(l.name)}").is_none() { loose.push(l.clone()) } }
+        out(std.json.encode(Offers { items: rows, held, system: hidden, by_hand: loose }))
         return
     }
     for h in held { out("Held back: ${h.id} (${h.reason})") }

@@ -38,9 +38,9 @@ To remove it, run `~/.local/lib/omarchy-roster/install.sh --remove`. That keeps 
 
 ![The omarchy-roster window, with a list of apps and settings to tick](docs/window.png)
 
-- **Waiting** shows what changed and what is new. Tick what this computer should have, save, then review and apply.
-- **Everything**, or one kind of item, shows the whole list. Untick something to ignore it here.
-- **Share from here** offers this computer's apps, plugins and settings to your other computers. It says what changed since you last shared. Tick items and press Share. Each computer still picks what it installs.
+- **This computer** lists what you installed or changed here, and whether each thing is on GitHub. Tick what you want and press Send. Nothing is sent by itself.
+- **New and updates** shows what your other computers sent. Tick what this computer should have, save, then review and apply.
+- **Everything**, or one kind of item, shows the whole shared list. Untick something to ignore it here.
 - **Undo last apply** puts back the files it replaced.
 
 Installing apps opens a terminal window, because that asks for your password. Keys: arrows to move (or `j` and `k`), space to tick, `/` to search, Ctrl+R to check again, Ctrl+Q to close.

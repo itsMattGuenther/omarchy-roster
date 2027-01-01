@@ -52,7 +52,11 @@ pub struct Offer { pub id: str, pub kind: str, pub name: str, pub note: str, pub
 pub struct Held { pub id: str, pub reason: str }
 
 @derive(std.Json)
-pub struct Offers { pub items: Vec<Offer>, pub held: Vec<Held>, pub system: u64 }
+/// An app or program that no package manager put here. It can only be shared with `custom`.
+pub struct Loose { pub name: str, pub what: str }
+
+@derive(std.Json)
+pub struct Offers { pub items: Vec<Offer>, pub held: Vec<Held>, pub system: u64, pub by_hand: Vec<Loose> }
 
 @derive(std.Json)
 pub struct Report { pub version: str, pub computer: str, pub fresh: bool, pub place: str, pub computers: Vec<str>, pub items: Vec<Row> }

@@ -201,3 +201,37 @@ pub fn scan(home: str, omarchy: str, extra: Vec<str>, spare: str) -> Vec<Found> 
     }
     out
 }
+
+/// The value of one key in a launcher file's main section.
+pub fn launcher_key(text: str, key: str) -> str {
+    for l in text.lines() {
+        if l.starts_with("[") && l.trim() != "[Desktop Entry]" { break }
+        if l.starts_with("$key=") { return l[key.len() + 1..l.len()].trim() }
+    }
+    ""
+}
+
+/// Apps and programs in the home folder that no package manager put there.
+pub fn by_hand(home: str, omarchy: str) -> Vec<Loose> needs { std.sys.Fs } {
+    let out: Vec<Loose> = []
+    let used: str = ""
+    for e in list("$home/.local/share/applications") {
+        if !e.name.ends_with(".desktop") || junk(e.name) || e.name.starts_with("omarchy-roster") { continue }
+        if exists("$omarchy/applications/${e.name}") || exists("/usr/share/applications/${e.name}") { continue }
+        let text = read_text("$home/.local/share/applications/${e.name}") ?? ""
+        let run = launcher_key(text, "Exec")
+        used.push("$run\n")
+        if text.contains("NoDisplay=true") || text.contains("Hidden=true") { continue }
+        let name = launcher_key(text, "Name")
+        if name.is_empty() { continue }
+        out.push(Loose { name, what: if run.contains("launch-webapp") || run.contains("--app=") { "web app" } else { "app" } })
+    }
+    for e in list("$home/.local/bin") {
+        // A link points at something installed elsewhere, such as by mise.
+        if !(e.kind is .File) || junk(e.name) || e.name.starts_with("omarchy-roster") || used.contains(e.name) { continue }
+        if exists("$omarchy/bin/${e.name}") || exists("/usr/bin/${e.name}") { continue }
+        out.push(Loose { name: e.name.clone(), what: "program in ~/.local/bin" })
+    }
+    out.sort_by { (a: Loose, b: Loose) -> Ordering => a.name.cmp(b.name) }
+    out
+}
