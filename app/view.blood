@@ -119,6 +119,7 @@ fn nav(s: App, mut v: ui.View<Msg>, key: str, glyph: str, label: str, count: u64
     let st = v.style(ui.Style {
         bg: .Some(if on { ui.Color.mix_srgb(p.side, p.accent, 0.16) } else { ui.Color.clear() })
         hover_bg: .Some(ui.Color.mix_srgb(p.side, if on { p.accent } else { p.text }, if on { 0.22 } else { 0.06 }))
+        border_w: 1.0, border: .Some(ui.Color.clear()), pressed_border: .Some(p.accent)
         pad: ui.Insets { left: 0.0, top: 0.0, right: if slim(v) { 0.0 } else { 14.0 }, bottom: 0.0 }
     })
     v.row(key, ui.Box { h: .Fixed(36.0), align: .Center, style: st }) { mut v =>
@@ -356,7 +357,7 @@ fn offer_row(s: App, i: Offer, mut v: ui.View<Msg>) {
             if !i.note.is_empty() { note.push(", ${i.note}") }
             line(mut v, "k", note, p.faint, 11.0, PLAIN)
         }
-        word(mut v, "tag", if i.tag == "new" { "not shared yet" } else { i.tag }, if i.tag == "new" { p.faint } else { p.warn }, 11.5, PLAIN)
+        word(mut v, "tag", if i.tag == "new" { "" } else { i.tag }, if i.tag == "new" { p.faint } else { p.warn }, 11.5, PLAIN)
     }
 }
 
@@ -403,6 +404,9 @@ fn share_page(s: App, mut v: ui.View<Msg>) {
     }
     if o.items.is_empty() { return }
     bar(s, mut v, if s.picks.is_empty() { "Tick what to share" } else { "${plural(s.picks.len(), "item", "items")} ticked" }, p.text) { mut v =>
+        let more = false
+        for i in o.items { if i.ticked && !s.picks.contains(i.id) { more = true } }
+        if more { button(mut v, p, "all", "Tick suggested", .Plain, .TickOffers) }
         if !s.picks.is_empty() { button(mut v, p, "go", "Share ${plural(s.picks.len(), "item", "items")}", .Main, .Share) }
     }
 }

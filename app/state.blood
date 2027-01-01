@@ -27,6 +27,7 @@ pub enum Msg {
     Take(str)
     Keep(str)
     Share
+    TickOffers
     Undo
     UndoNow
     RestartBar
@@ -243,6 +244,9 @@ pub fn App.update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Take(id) => change(mut s, .Apply, "Taking the shared copy", ["apply", "--yes", id.clone()]),
         .Keep(id) => change(mut s, .Publish, "Sharing your version", ["publish", "--yes", id.clone()]),
+        .TickOffers => if s.offers is .Some(o) {
+            for i in o.items { if i.ticked && !s.picks.contains(i.id) { s.picks.push(i.id.clone()) } }
+        },
         .Share => if !s.picks.is_empty() {
             let words: Vec<str> = ["publish", "--yes"]
             for id in s.picks { words.push(id.clone()) }
@@ -309,7 +313,9 @@ pub fn App.finish(mut s: App, o: Outcome) {
             let got: Option<Offers> = if o.ok { try std.json.decode<Offers>(o.out) } else { .None }
             if got is .Some(f) {
                 s.picks = []
-                for i in f.items { if i.ticked { s.picks.push(i.id.clone()) } }
+                // Once a list exists, something new may have been left out on purpose.
+                let first = if s.report is .Some(r) { r.items.is_empty() } else { true }
+                for i in f.items { if i.ticked && (first || i.tag != "new") { s.picks.push(i.id.clone()) } }
                 s.offers = .Some(f.clone())
             } else { s.note = complaint(o.err) }
         }
