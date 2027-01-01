@@ -18,6 +18,14 @@ pub fn ask(argv: Vec<str>) -> Option<str> needs { std.sys.Process } {
     .None
 }
 
+/// Runs a command and returns what it complained about, or nothing when it succeeded.
+pub fn complaint_of(argv: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let out: Option<std.sys.Output> = try std.sys.Process.run_status(cmd(argv, ""))
+    let .Some(o) = out else { return .Some("") }
+    if o.status is .Code(0) { return .None }
+    .Some(o.stderr.clone())
+}
+
 /// Runs a command in the person's terminal. True when it succeeds.
 pub fn show(argv: Vec<str>, cwd: str) -> bool needs { std.sys.Process } {
     let opts = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }

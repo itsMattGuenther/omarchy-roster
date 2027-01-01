@@ -70,3 +70,11 @@ test "people can type a GitHub repo in several ways" {
     assert same_repo("git@github.com:me/setup.git", "https://github.com/Me/setup")
     assert !same_repo("/srv/a", "/srv/b")
 }
+
+test "a repo counts as private only when the site turned a stranger away" {
+    assert is_closed("https://github.com/me/x", "fatal: Authentication failed for 'https://github.com/me/x/'")
+    assert is_closed("https://git.example.org/x", "The requested URL returned error: 403")
+    assert !is_closed("https://github.com/me/x", "The requested URL returned error: 403")
+    assert !is_closed("https://github.com/me/x", "")
+    assert !is_closed("https://github.com/me/x", "Could not resolve host: github.com")
+}

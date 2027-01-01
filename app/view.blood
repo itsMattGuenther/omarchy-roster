@@ -737,7 +737,9 @@ fn welcome(s: App, mut v: ui.View<Msg>) {
     let p = s.colors
     v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
         v.col("card", ui.Box { w: .Fixed(std.f32.min(500.0, v.vp().w - 48.0)), gap: 20.0 }) { mut v =>
-            sign(mut v, "󰍺", p.accent, 44.0)
+            // The glyph is wider than one letter, so it gets room and starts at the left edge like the text.
+            let big = v.style(ui.Style { color: .Some(p.accent), font: ui.Font.sized(44.0, PLAIN) })
+            v.text_box("sign", "󰍺", .Fixed(72.0), .Fixed(62.0), big)
             if s.trouble is .Missing {
                 word(mut v, "t", "One piece is missing", p.text, 20.0, BOLD)
                 line(mut v, "a", "This window needs omarchy-roster 0.3.0 or newer.", p.dim, 13.0, PLAIN)

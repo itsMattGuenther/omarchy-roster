@@ -34,8 +34,12 @@ S
 real=$(command -v git)
 cat >"$t/bin/git" <<S
 #!/bin/bash
-# The check for public repos asks without any sign-in. Here only addresses that end in /open are public.
-if [[ \${GIT_CONFIG_GLOBAL:-} == /dev/null && \$1 == ls-remote ]]; then [[ \${!#} == */open ]]; exit; fi
+# The check for public repos asks without any sign-in. Here addresses that end in /open are public, and /slow never answers.
+if [[ \${GIT_CONFIG_GLOBAL:-} == /dev/null && \$1 == ls-remote ]]; then
+	[[ \${!#} == */open ]] && exit 0
+	[[ \${!#} == */slow ]] && echo "fatal: Connection timed out" >&2 || echo "fatal: Authentication failed" >&2
+	exit 128
+fi
 exec $real "\$@"
 S
 cat >"$t/bin/gh" <<'S'
@@ -151,6 +155,8 @@ if on desk status >/dev/null 2>&1; then echo "tampered list was accepted"; exit 
 mkdir -p "$t/solo/.config/hypr"; echo example-app >"$t/solo/pkgs"; git init -q --bare "$t/up/data"
 if o=$(on solo init solo https://github.com/me/open 2>&1); then echo "public repo was accepted"; exit 1; fi
 has "$o" "is public"; [[ ! -e $t/solo/.config/omarchy-roster ]]
+if o=$(on solo init solo https://github.com/me/slow 2>&1); then echo "unchecked repo was accepted"; exit 1; fi
+has "$o" "could not check"; [[ ! -e $t/solo/.config/omarchy-roster ]]
 on solo init solo >/dev/null; on solo publish --yes >/dev/null
 touch "$t/solo/made"; if VIS=PUBLIC on solo connect >/dev/null 2>&1; then echo "public data repo was accepted"; exit 1; fi
 rm "$t/solo/made"; on solo connect --yes >/dev/null; [[ -e $t/solo/made ]]

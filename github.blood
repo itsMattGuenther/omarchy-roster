@@ -48,11 +48,32 @@ pub fn same_repo(a: str, b: str) -> bool {
 /// Refuses a repo that anyone can read. It asks the way a stranger would: no sign-in, no saved passwords, none of this person's git settings.
 pub fn refuse_public(url: str) needs { std.sys.Process } fails { RosterError } {
     let .Some(page) = web_page(url) else { return }
-    let open = ask(["timeout", "20", "env", "HOME=/nonexistent", "XDG_CONFIG_HOME=/nonexistent", "GIT_CONFIG_GLOBAL=/dev/null",
+    let refusal = complaint_of(["timeout", "20", "env", "LC_ALL=C", "HOME=/nonexistent", "XDG_CONFIG_HOME=/nonexistent", "GIT_CONFIG_GLOBAL=/dev/null",
         "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true", "git", "ls-remote", "--", page.clone()])
-    if open.is_some() {
+    let .Some(said) = refusal else {
         fail err("$page is public. Your settings and app list would be visible to everyone. Make it private, then try again")
     }
+    if !is_closed(page, said) && answers_on_web(url, page) {
+        fail err("could not check that $page is private, so nothing was shared. Check the address and your connection, then try again")
+    }
+}
+
+/// True when the site answered and turned a stranger away. Anything else, such as a timeout, says nothing.
+pub fn is_closed(page: str, said: str) -> bool {
+    for sign in ["Authentication failed", "could not read Username", "could not read Password", "returned error: 401", "returned error: 404", "not found"] {
+        if said.contains(sign) { return true }
+    }
+    // GitHub also says 403 when it is busy. Other hosts use it for a private repo.
+    said.contains("returned error: 403") && !page.starts_with("https://github.com/")
+}
+
+/// Your own server may have no web side at all, and then a stranger has nothing to open there.
+priv fn answers_on_web(url: str, page: str) -> bool {
+    if url.starts_with("https://") { return true }
+    for host in ["github.com", "gitlab.com", "codeberg.org", "bitbucket.org"] {
+        if page.starts_with("https://$host/") { return true }
+    }
+    false
 }
 
 /// Finds or creates the private repo with the GitHub command, and returns its address.
