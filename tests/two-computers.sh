@@ -128,6 +128,10 @@ has "$(on lap apply --yes)" "Left     file:.config/hypr/input.lua"
 has "$(on lap publish --dry-run)" "Held back: file:.config/hypr/autostart.lua"
 on lap apply file:.config/hypr/input.lua --yes >/dev/null; [[ $(cat "$l/hypr/input.lua") == kb=uk ]]
 
+# Undo puts the replaced file back, and apply then leaves it alone
+on lap undo --yes >/dev/null; [[ $(cat "$l/hypr/input.lua") == kb=fr ]]
+has "$(on lap apply --yes)" "Left     file:.config/hypr/input.lua"; [[ $(cat "$l/hypr/input.lua") == kb=fr ]]
+
 # A tampered list is refused
 cd "$s"; sed -i 's#.config/hypr/input.lua#../../etc/x#' catalog.json
 if on desk status >/dev/null 2>&1; then echo "tampered list was accepted"; exit 1; fi

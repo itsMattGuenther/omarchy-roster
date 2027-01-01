@@ -4,22 +4,18 @@ Keeps several Omarchy computers in step. Each computer has its own list of what 
 
 It works in the terminal. There is no bar widget yet.
 
-It needs Omarchy 4, which comes with the tools it uses. For now you build it yourself, which takes one command.
+It needs Omarchy 4, which comes with the tools it uses.
 
 > **Early version.** It changes settings and installs apps. It asks first and keeps backups, but look at `--dry-run` before you trust it.
 
 ## Install
 
-You need [Blood](https://blood-lang.org). It downloads the exact version this project uses.
-
 ```sh
-git clone https://github.com/itsMattGuenther/omarchy-roster.git
-cd omarchy-roster
-BLOOD_CPU=generic blood build -o omarchy_roster
-install -Dm755 omarchy_roster ~/.local/bin/omarchy-roster
+curl -fL -o /tmp/omarchy-roster https://github.com/itsMattGuenther/omarchy-roster/releases/latest/download/omarchy-roster
+install -Dm755 /tmp/omarchy-roster ~/.local/bin/omarchy-roster
 ```
 
-`BLOOD_CPU=generic` lets the program run on older processors. You can copy the built file to a computer that has no Blood.
+To remove it, delete `~/.local/bin/omarchy-roster`, `~/.config/omarchy-roster`, `~/.local/share/omarchy-roster` and `~/.local/state/omarchy-roster`. The last one holds your backups.
 
 ## Use
 
@@ -43,6 +39,15 @@ omarchy-roster apply
 ```
 
 After that, run `publish` where you change something and `apply` where you want it. `omarchy-roster help` lists every command.
+
+```mermaid
+flowchart LR
+    A[Main computer] -->|publish: tick what to share| R[(Your private git repo)]
+    R -->|choose: tick what you want| B[Laptop]
+    R -->|choose: tick what you want| C[Server]
+    B -->|apply: preview, back up, change| B
+    C -->|apply: preview, back up, change| C
+```
 
 ## What it covers
 
@@ -81,6 +86,7 @@ In `shell.json`, widgets for plugins a computer does not have are left out autom
 ## Safety
 
 - `apply` shows its plan and asks first. Old files go to `~/.local/state/omarchy-roster/backups/`.
+- `omarchy-roster undo` puts back the files that the last `apply` replaced.
 - A file you edited is left alone until you publish it or name it in `apply`.
 - Files that look like they hold a key, token or password are held back. This is a guess based on names and contents, so keep the repo private and read the list before you share.
 - System packages are left out. Hardware-specific items and supporting packages start unticked.
@@ -92,7 +98,17 @@ In `shell.json`, widgets for plugins a computer does not have are left out autom
 - Which theme is active, and default apps
 - Apps installed with npm, cargo, or a download script, unless mise or a `custom` entry covers them
 - Removing something everywhere
-- An undo command (restore from the backup folder by hand)
+- Undoing app installs, or removing files that were new
+
+## Build it yourself
+
+You need [Blood](https://blood-lang.org). It downloads the exact version this project uses, about 136 MB.
+
+```sh
+BLOOD_CPU=generic blood build -o omarchy_roster
+```
+
+`BLOOD_CPU=generic` lets the program run on older processors.
 
 ## Test
 

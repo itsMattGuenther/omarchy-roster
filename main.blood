@@ -12,9 +12,11 @@ priv fn help() -> str {
   skip ITEM...              mark items to ignore here
   status                    show every shared item and where it stands here
   apply [ITEM...]           preview, back up, then make the changes
+  undo                      put back the files that the last apply replaced
+  version                   show the version
   custom NAME CHECK INSTALL share an app that has its own install command
 
-  --dry-run   with apply or publish: show the plan only
+  --dry-run   with apply, publish or undo: show the plan only
   --yes       do not ask before making changes
   --all       with publish: include system packages. With choose: include items already here
 
@@ -522,6 +524,35 @@ priv fn cmd_apply(c: Ctx, only: Vec<str>, dry: bool, yes: bool) -> u8
     1
 }
 
+/// Copies the newest backup back over the files it came from. Apps, and files that were new, stay.
+priv fn cmd_undo(c: Ctx, dry: bool, yes: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
+    let root: str = "${state_dir(c.home)}/backups"
+    let n: u64 = 0
+    for e in list(root) {
+        let k = std.num.parse_u64(e.name) ?? 0
+        if k > n && !exists("$root/$k/.undone") { n = k }
+    }
+    if n == 0 {
+        out("There is nothing to undo.")
+        return
+    }
+    let files = tree("$root/$n")
+    for rel in files { out("Put back  $rel") }
+    if dry { return }
+    if !yes && !show(["gum", "confirm", "Put back these ${files.len()} files?"], "") { fail err("cancelled. Nothing was changed") }
+    for rel in files {
+        let to: str = "${c.home}/$rel"
+        if kind_of(to) is .Some(.Symlink) {
+            out("Left      $rel: it is a link to another place")
+            continue
+        }
+        copy_file("$root/$n/$rel", "$to.roster-new")?
+        rename("$to.roster-new", to)?
+    }
+    write_text("$root/$n/.undone", "")?
+    out("Done. To stop apply from replacing them again, use skip, or publish your version.")
+}
+
 priv fn cmd_custom(c: Ctx, a: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
     if a.len() != 3 || !safe_name(a[0]) { fail err("use: omarchy-roster custom NAME 'CHECK COMMAND' 'INSTALL COMMAND'") }
     if private_reason("custom", a[1]).is_some() || private_reason("custom", a[2]).is_some() {
@@ -556,6 +587,10 @@ priv fn dispatch(args: Vec<str>) -> u8
         out(help())
         return 0
     }
+    if verb == "version" || verb == "--version" {
+        out("omarchy-roster 0.2.0")
+        return 0
+    }
     let home = std.sys.Env.var("HOME") ?? ""
     if home.is_empty() { fail err("HOME is not set") }
     if verb == "init" {
@@ -574,6 +609,7 @@ priv fn dispatch(args: Vec<str>) -> u8
         "skip" => cmd_mark(c, rest, false)?,
         "status" => cmd_status(c)?,
         "apply" => return cmd_apply(c, rest, dry, yes)?,
+        "undo" => cmd_undo(c, dry, yes)?,
         "custom" => cmd_custom(c, rest)?,
         _ => fail err("unknown command $verb. Try: omarchy-roster help"),
     }
