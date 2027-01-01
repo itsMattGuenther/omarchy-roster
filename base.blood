@@ -55,7 +55,7 @@ pub struct Held { pub id: str, pub reason: str }
 pub struct Offers { pub items: Vec<Offer>, pub held: Vec<Held>, pub system: u64 }
 
 @derive(std.Json)
-pub struct Report { pub version: str, pub computer: str, pub fresh: bool, pub computers: Vec<str>, pub items: Vec<Row> }
+pub struct Report { pub version: str, pub computer: str, pub fresh: bool, pub place: str, pub computers: Vec<str>, pub items: Vec<Row> }
 
 pub struct Ctx { pub home: str, pub name: str, pub store: str }
 

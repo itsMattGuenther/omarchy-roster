@@ -27,7 +27,6 @@ pub enum Msg {
     Take(str)
     Keep(str)
     Share
-    TickOffers
     Undo
     UndoNow
     RestartBar
@@ -132,9 +131,11 @@ fn change(mut s: App, kind: JobKind, doing: str, words: Vec<str>) {
 pub fn App.lines(s: App) -> Vec<Vec<str>> {
     let lists: Vec<Vec<str>> = []
     if s.page is .Share {
-        let ids: Vec<str> = []
-        if s.offers is .Some(o) { for i in o.items { if matches(title_of(i.kind, i.name), i.id, s.query) { ids.push(i.id.clone()) } } }
-        lists.push(ids)
+        for part in s.offer_parts() {
+            let ids: Vec<str> = []
+            for i in part.rows { ids.push(i.id.clone()) }
+            lists.push(ids)
+        }
     } else {
         for part in s.parts() {
             let ids: Vec<str> = []
@@ -143,6 +144,24 @@ pub fn App.lines(s: App) -> Vec<Vec<str>> {
         }
     }
     lines_of(lists, s.across)
+}
+
+pub struct OfferPart { pub title: str, pub rows: Vec<Offer> }
+
+/// What could be shared: changed items first, then new ones, then what is normally left out.
+pub fn App.offer_parts(s: App) -> Vec<OfferPart> {
+    let out: Vec<OfferPart> = []
+    let .Some(o) = s.offers else { return out }
+    let titles: [str; 3] = ["Changed here since you shared it", "Only on this computer, not on the shared list", "Best left out: for this hardware, or installed along with something else"]
+    for n in 0..3u64 {
+        let rows: Vec<Offer> = []
+        for i in o.items {
+            let at: u64 = if i.tag != "new" { 0 } else if i.ticked { 1 } else { 2 }
+            if at == n && matches(title_of(i.kind, i.name), i.id, s.query) { rows.push(i.clone()) }
+        }
+        if !rows.is_empty() { out.push(OfferPart { title: titles[n].clone(), rows }) }
+    }
+    out
 }
 
 /// The new items on screen. Tick all and Ignore all touch only these.
@@ -244,9 +263,6 @@ pub fn App.update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Take(id) => change(mut s, .Apply, "Taking the shared copy", ["apply", "--yes", id.clone()]),
         .Keep(id) => change(mut s, .Publish, "Sharing your version", ["publish", "--yes", id.clone()]),
-        .TickOffers => if s.offers is .Some(o) {
-            for i in o.items { if i.ticked && !s.picks.contains(i.id) { s.picks.push(i.id.clone()) } }
-        },
         .Share => if !s.picks.is_empty() {
             let words: Vec<str> = ["publish", "--yes"]
             for id in s.picks { words.push(id.clone()) }
@@ -291,9 +307,7 @@ pub fn App.finish(mut s: App, o: Outcome) {
         .Status => {
             let got: Option<Report> = if o.ok { try std.json.decode<Report>(o.out) } else { .None }
             if got is .Some(r) {
-                let first = s.report.is_none()
                 s.trouble = .None
-                if first && r.counts().total() == 0 { s.page = .All }
                 s.report = .Some(r.clone())
                 if s.outside > 0 && r.counts().apply == 0 {
                     s.outside = 0
@@ -324,6 +338,7 @@ pub fn App.finish(mut s: App, o: Outcome) {
             s.take_log(o.out)
             s.worked = o.ok
             if !o.ok && !o.err.is_empty() { s.log.push(complaint(o.err)) }
+            if o.ok && o.kind is .Publish { s.log.push("Your other computers now find this under Waiting.") }
             s.sheet = .Finished
             s.offers = .None
             if s.page is .Share { s.look() }

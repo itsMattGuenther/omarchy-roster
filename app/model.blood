@@ -9,7 +9,7 @@ pub struct Row {
 }
 
 @derive(std.Json, Eq)
-pub struct Report { pub version: str, pub computer: str, pub fresh: bool, pub computers: Vec<str>, pub items: Vec<Row> }
+pub struct Report { pub version: str, pub computer: str, pub fresh: bool, pub place: str, pub computers: Vec<str>, pub items: Vec<Row> }
 
 @derive(std.Json, Eq)
 pub struct Offer { pub id: str, pub kind: str, pub name: str, pub note: str, pub tag: str, pub ticked: bool }
@@ -144,6 +144,12 @@ pub fn flip(r: Row, mut edits: Vec<Edit>) {
     }
     if to != r.want { edits.push(Edit { id: r.id.clone(), want: to }) }
 }
+
+/// Where the shared list is, for a sentence.
+pub fn Report.home(r: Report) -> str { if r.place.is_empty() { "the shared list" } else { r.place.clone() } }
+
+/// Shared items that were edited here and not sent.
+pub fn Counts.unsent(c: Counts) -> u64 { c.publish + c.decide }
 
 pub fn Report.counts(r: Report) -> Counts {
     let c = Counts {}

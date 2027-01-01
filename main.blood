@@ -317,7 +317,7 @@ priv fn cmd_publish(c: Ctx, omarchy: str, only: Vec<str>, dry: bool, yes: bool, 
     save_computer(c, me)?
     save_synced(c, synced)?
     push(c, "Share $n items")?
-    out("Shared $n items.")
+    out(if n == 1 { "Shared 1 item." } else { "Shared $n items." })
 }
 
 priv fn cmd_mark(c: Ctx, ids: Vec<str>, want: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
@@ -409,7 +409,9 @@ priv fn cmd_status_json(c: Ctx, version: str) needs { std.sys.Fs, std.sys.Proces
             on: move on,
         })
     }
-    let report = Report { version: version.clone(), computer: c.name.clone(), fresh: pulled is .Ok(_), computers: names, items: rows }
+    let origin = ask(["git", "-C", c.store.clone(), "config", "--get", "remote.origin.url"]) ?? ""
+    let place: str = if origin.contains("github.com") { "GitHub" } else if origin.trim().is_empty() { "" } else { "your git repo" }
+    let report = Report { place, version: version.clone(), computer: c.name.clone(), fresh: pulled is .Ok(_), computers: names, items: rows }
     out(std.json.encode(report))
 }
 

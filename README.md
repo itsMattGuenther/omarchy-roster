@@ -40,7 +40,7 @@ To remove it, run `~/.local/lib/omarchy-roster/install.sh --remove`. That keeps 
 
 - **Waiting** shows what changed and what is new. Tick what this computer should have, save, then review and apply.
 - **Everything**, or one kind of item, shows the whole list. Untick something to ignore it here.
-- **Share from here** puts this computer's apps, plugins and settings on the shared list.
+- **Share from here** offers this computer's apps, plugins and settings to your other computers. It says what changed since you last shared. Tick items and press Share. Each computer still picks what it installs.
 - **Undo last apply** puts back the files it replaced.
 
 Installing apps opens a terminal window, because that asks for your password. Keys: arrows to move (or `j` and `k`), space to tick, `/` to search, Ctrl+R to check again, Ctrl+Q to close.

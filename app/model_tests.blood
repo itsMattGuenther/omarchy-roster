@@ -6,7 +6,7 @@ fn item(id: str, want: bool, decided: bool, here: bool, todo: str) -> Row {
 }
 
 fn sample() -> Report {
-    Report { version: "0.3.0", computer: "laptop", fresh: true, computers: [], items: [
+    Report { version: "0.3.0", computer: "laptop", fresh: true, place: "GitHub", computers: [], items: [
         item("file:.config/hypr/input.lua", true, true, false, "apply"),
         item("folder:.config/omarchy/plugins/me.weather", true, true, false, "publish"),
         item("package:new", false, false, false, ""),
