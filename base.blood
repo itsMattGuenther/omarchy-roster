@@ -35,6 +35,28 @@ pub struct Synced { pub id: str, pub shared: str, pub here: str }
 @derive(std.Json, Eq)
 pub struct Config { pub name: str, pub store: str }
 
+/// One line of `status --json`. `todo` is apply, publish, decide, or empty.
+@derive(std.Json)
+pub struct Row {
+    pub id: str, pub kind: str, pub name: str, pub note: str,
+    pub want: bool, pub decided: bool, pub here: bool, pub state: str, pub todo: str,
+    /// Every computer that wants it.
+    pub on: Vec<str>,
+}
+
+/// One line of `publish --json`: something this computer could share.
+@derive(std.Json)
+pub struct Offer { pub id: str, pub kind: str, pub name: str, pub note: str, pub tag: str, pub ticked: bool }
+
+@derive(std.Json)
+pub struct Held { pub id: str, pub reason: str }
+
+@derive(std.Json)
+pub struct Offers { pub items: Vec<Offer>, pub held: Vec<Held>, pub system: u64 }
+
+@derive(std.Json)
+pub struct Report { pub version: str, pub computer: str, pub fresh: bool, pub computers: Vec<str>, pub items: Vec<Row> }
+
 pub struct Ctx { pub home: str, pub name: str, pub store: str }
 
 pub fn Item.id(it: Item) -> str { "${it.kind}:${it.name}" }

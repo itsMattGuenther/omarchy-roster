@@ -1,0 +1,515 @@
+/// Everything the window draws. Colors come from the Omarchy theme and letters from its monospace font.
+namespace roster_app
+
+/// The theme's font, and the same in bold.
+pub const PLAIN: u8 = 16
+pub const BOLD: u8 = 17
+
+fn ink(mut v: ui.View<Msg>, c: ui.Color, size: f32, face: u8) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(c), font: ui.Font.sized(size, face), text_trim: .Cap })
+}
+
+fn word(mut v: ui.View<Msg>, key: str, text: str, c: ui.Color, size: f32, face: u8) {
+    let st = ink(mut v, c, size, face)
+    v.text_box(key, text, .Hug, .Fixed(std.f32.ceil(size * 1.5)), st)
+}
+
+/// One line that fills the room and is cut off at the end.
+fn line(mut v: ui.View<Msg>, key: str, text: str, c: ui.Color, size: f32, face: u8) {
+    let st = ink(mut v, c, size, face)
+    v.text_box(key, text, .Fill, .Fixed(std.f32.ceil(size * 1.5)), st)
+}
+
+@derive(Copy, Eq)
+enum Look { Main, Plain, Quiet }
+
+fn button(mut v: ui.View<Msg>, p: Palette, key: str, label: str, look: Look, move msg: Msg) {
+    let base = ui.Style { font: ui.Font { align: .Center, ..ui.Font.sized(12.5, if look is .Main { BOLD } else { PLAIN }) }, text_trim: .Cap, pad: ui.Insets.xy(14.0, 0.0), border_w: 1.0 }
+    let st = match look {
+        .Main => ui.Style {
+            bg: .Some(p.accent), hover_bg: .Some(ui.Color.mix_srgb(p.accent, p.text, 0.18)), pressed_bg: .Some(ui.Color.mix_srgb(p.accent, p.bg, 0.15))
+            border: .Some(p.accent), hover_border: .Some(p.text), pressed_border: .Some(p.text), color: .Some(p.on_accent), ..base
+        },
+        .Plain => ui.Style {
+            bg: .Some(p.raised), hover_bg: .Some(ui.Color.mix_srgb(p.raised, p.text, 0.08)), pressed_bg: .Some(ui.Color.mix_srgb(p.raised, p.text, 0.14))
+            border: .Some(p.line), hover_border: .Some(p.faint), pressed_border: .Some(p.accent), color: .Some(p.text), ..base
+        },
+        .Quiet => ui.Style {
+            bg: .Some(ui.Color.clear()), hover_bg: .Some(p.raised), pressed_bg: .Some(p.raised)
+            border: .Some(ui.Color.clear()), hover_border: .Some(ui.Color.clear()), pressed_border: .Some(p.accent), color: .Some(p.dim), hover_color: .Some(p.text), ..base
+        },
+    }
+    let id = v.style(st)
+    v.button_box(key, label, .Hug, .Fixed(32.0), id, move msg)
+}
+
+/// One picture, with room for its full width.
+fn sign(mut v: ui.View<Msg>, glyph: str, c: ui.Color, size: f32) {
+    let st = v.style(ui.Style { color: .Some(c), font: ui.Font { align: .Center, ..ui.Font.sized(size, PLAIN) } })
+    v.text_box("sign", glyph, .Fixed(size * 1.3), .Fixed(size * 1.5), st)
+}
+
+fn rule(mut v: ui.View<Msg>, p: Palette, key: str) {
+    let st = v.style(ui.Style { bg: .Some(p.line) })
+    v.rect(key, ui.Box { h: .Fixed(1.0), style: st })
+}
+
+/// A moving arc while something runs.
+fn spinner(mut v: ui.View<Msg>, p: Palette, key: str, size: f32) {
+    let c = p.accent
+    v.canvas(key, ui.Size { w: size, h: size }) { mut g, _ =>
+        let st = ui.canvas.StrokeStyle { width: 2.0, ink: c, caps: ui.CAP_ROUND, drift: .Spin { rad_per_s: 5.0 } }
+        g.arc(ui.canvas.Pt.new(size / 2.0, size / 2.0), size / 2.0 - 2.0, 0.0, 4.0, st)
+    }
+}
+
+pub fn draw(s: App, mut v: ui.View<Msg>) {
+    let p = s.colors
+    let root = v.style(ui.Style { bg: .Some(p.bg) })
+    v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
+        keys(s, mut v)
+        if s.trouble is .Missing || s.trouble is .Setup { welcome(s, mut v) }
+        else if s.report.is_none() { waiting_room(s, mut v) }
+        else {
+            v.row("body", ui.Box { h: .Fill }) { mut v =>
+                sidebar(s, mut v)
+                main_side(s, mut v)
+            }
+            if !(s.sheet is .None) { sheet(s, mut v) }
+        }
+    }
+}
+
+fn keys(s: App, mut v: ui.View<Msg>) {
+    v.key(.Escape, ui.Mods {}, .Close)
+    v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
+    v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .Refresh)
+    if !(s.sheet is .None) { return }
+    v.key(.Down, ui.Mods {}, .Move(true))
+    v.key(.Up, ui.Mods {}, .Move(false))
+    v.key(.Char { ch: '/' }, ui.Mods {}, .Find)
+    v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Find)
+    v.key(.Char { ch: 'j' }, ui.Mods {}, .Move(true))
+    v.key(.Char { ch: 'k' }, ui.Mods {}, .Move(false))
+}
+
+fn waiting_room(s: App, mut v: ui.View<Msg>) {
+    let p = s.colors
+    v.col("wait", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 18.0 }) { mut v =>
+        if s.trouble is .Failed {
+            word(mut v, "w", s.note, p.bad, 13.0, PLAIN)
+            button(mut v, p, "again", "Try again", .Plain, .Refresh)
+        } else {
+            spinner(mut v, p, "spin", 28.0)
+            word(mut v, "w", "Checking this computer", p.dim, 13.0, PLAIN)
+        }
+    }
+}
+
+// The left side
+
+/// Half of a laptop screen: the side shows pictures only.
+fn slim(v: ui.View<Msg>) -> bool { v.vp().w < 780.0 }
+
+fn nav(s: App, mut v: ui.View<Msg>, key: str, glyph: str, label: str, count: u64, loud: bool, to: Page) {
+    let p = s.colors
+    let on = s.page == to
+    let st = v.style(ui.Style {
+        bg: .Some(if on { ui.Color.mix_srgb(p.side, p.accent, 0.16) } else { ui.Color.clear() })
+        hover_bg: .Some(ui.Color.mix_srgb(p.side, if on { p.accent } else { p.text }, if on { 0.22 } else { 0.06 }))
+        pad: ui.Insets { left: 0.0, top: 0.0, right: if slim(v) { 0.0 } else { 14.0 }, bottom: 0.0 }
+    })
+    v.row(key, ui.Box { h: .Fixed(36.0), align: .Center, style: st }) { mut v =>
+        v.on_click(.Go(to))
+        let bar = v.style(ui.Style { bg: .Some(if on { p.accent } else { ui.Color.clear() }) })
+        v.rect("bar", ui.Box { w: .Fixed(3.0), h: .Fixed(36.0), style: bar })
+        v.spacer("in", .Fixed(if slim(v) { 17.0 } else { 15.0 }), .Fixed(1.0))
+        let c = if on { p.text } else { p.dim }
+        let g = v.style(ui.Style { color: .Some(if on { p.accent } else { p.faint }), font: ui.Font.sized(15.0, PLAIN) })
+        v.text_box("g", glyph, .Fixed(26.0), .Fixed(24.0), g)
+        if slim(v) { return }
+        line(mut v, "t", label, c, 12.5, if on { BOLD } else { PLAIN })
+        if count > 0 {
+            if loud {
+                let pill = v.style(ui.Style { bg: .Some(p.accent), pad: ui.Insets.xy(7.0, 1.0) })
+                v.row("pill", ui.Box { w: .Hug, style: pill }) { mut v => word(mut v, "n", "$count", p.on_accent, 11.0, BOLD) }
+            } else { word(mut v, "n", "$count", p.faint, 11.5, PLAIN) }
+        }
+    }
+}
+
+fn sidebar(s: App, mut v: ui.View<Msg>) {
+    let p = s.colors
+    let .Some(r) = s.report else { return }
+    let st = v.style(ui.Style { bg: .Some(p.side) })
+    v.col("side", ui.Box { w: .Fixed(if slim(v) { 56.0 } else { 236.0 }), h: .Fill, style: st }) { mut v =>
+        if slim(v) { v.spacer("top", .Fill, .Fixed(14.0)) } else { v.col("who", ui.Box { pad: ui.Insets { left: 18.0, top: 22.0, right: 14.0, bottom: 20.0 }, gap: 6.0 }) { mut v =>
+            line(mut v, "name", r.computer, p.text, 16.0, BOLD)
+            v.row("state", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                if s.busy { spinner(mut v, p, "spin", 12.0) } else {
+                    let dot = v.style(ui.Style { bg: .Some(if r.fresh && s.trouble is .None { p.good } else { p.warn }), radius: 4.0 })
+                    v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot })
+                }
+                line(mut v, "t", if s.busy { "Checking" } else if !(s.trouble is .None) { "Could not check" } else if r.fresh { "Connected" } else { "Offline, last known list" }, p.dim, 11.5, PLAIN)
+            }
+        } }
+        let n: [u64; 4] = [0, 0, 0, 0]
+        for i in r.items { n[group_of(i.kind)] += 1 }
+        let c = r.counts()
+        nav(s, mut v, "waiting", "󰚰", "Waiting", c.total(), true, .Waiting)
+        nav(s, mut v, "all", "󰒺", "Everything", r.items.len(), false, .All)
+        nav(s, mut v, "g0", "󰐱", "Plugins, themes", n[0], false, .Group(0))
+        nav(s, mut v, "g1", "󰒓", "Settings", n[1], false, .Group(1))
+        nav(s, mut v, "g2", "󰀻", "Apps", n[2], false, .Group(2))
+        if n[3] > 0 { nav(s, mut v, "g3", "󰏗", "Other", n[3], false, .Group(3)) }
+        v.spacer("gap", .Fill, .Fixed(18.0))
+        nav(s, mut v, "share", "󰕒", "Share from here", c.publish, false, .Share)
+        v.spacer("push", .Fill, .Fill)
+        if !slim(v) { v.col("others", ui.Box { pad: ui.Insets { left: 18.0, top: 14.0, right: 14.0, bottom: 18.0 }, gap: 9.0 }) { mut v =>
+            word(mut v, "h", "Computers", p.faint, 11.0, BOLD)
+            for i in 0..r.computers.len() {
+                let name = r.computers[i].clone()
+                let has: u64 = 0
+                for it in r.items { if it.on.contains(name) { has += 1 } }
+                v.row_ix(i, ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    line(mut v, "n", name, if name == r.computer { p.text } else { p.dim }, 12.0, PLAIN)
+                    word(mut v, "c", "$has", p.faint, 11.5, PLAIN)
+                }
+            }
+        } }
+        rule(mut v, p, "r")
+        v.row("undo", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            button(mut v, p, "b", if slim(v) { "󰕌" } else { "󰕌  Undo last apply" }, .Quiet, .Undo)
+        }
+    }
+}
+
+// The list
+
+fn box_mark(mut v: ui.View<Msg>, p: Palette, on: bool) {
+    let st = v.style(ui.Style {
+        bg: .Some(if on { p.accent } else { ui.Color.clear() }), border_w: 1.5, border: .Some(if on { p.accent } else { p.faint }), animate: true
+    })
+    v.row("tick", ui.Box { w: .Fixed(18.0), h: .Fixed(18.0), align: .Center, justify: .Center, style: st }) { mut v =>
+        if on {
+            let g = v.style(ui.Style { color: .Some(p.on_accent), font: ui.Font.sized(13.0, BOLD), text_trim: .Cap })
+            v.text_box("g", "󰄬", .Hug, .Fixed(16.0), g)
+        }
+    }
+}
+
+fn picture(mut v: ui.View<Msg>, p: Palette, glyph: str, on: bool) {
+    let st = v.style(ui.Style { color: .Some(if on { p.accent } else { p.faint }), font: ui.Font { align: .Center, ..ui.Font.sized(18.0, PLAIN) } })
+    v.text_box("picture", glyph, .Fixed(24.0), .Fixed(28.0), st)
+}
+
+fn tag_of(r: Row, edits: Vec<Edit>) -> str {
+    match edit_of(edits, r.id) {
+        .Some(true) => "will be added",
+        .Some(false) => "will be ignored",
+        .None => if !r.todo.is_empty() { r.state.clone() } else if r.is_new() { "new" } else if !r.decided { "already here" } else if r.want { "" } else { "ignored here" },
+    }
+}
+
+fn item_row(s: App, r: Row, mut v: ui.View<Msg>) {
+    let p = s.colors
+    let on = ticked(r, s.edits)
+    let changed = edit_of(s.edits, r.id).is_some()
+    let st = v.style(ui.Style {
+        bg: .Some(if changed { ui.Color.mix_srgb(p.bg, p.accent, 0.09) } else { ui.Color.clear() })
+        hover_bg: .Some(ui.Color.mix_srgb(p.bg, if changed { p.accent } else { p.text }, if changed { 0.13 } else { 0.05 })), pad: ui.Insets.xy(14.0, 0.0)
+        border_w: 1.0, border: .Some(ui.Color.clear()), pressed_border: .Some(p.accent)
+    })
+    v.row(r.id, ui.Box { h: .Fixed(50.0), align: .Center, gap: 14.0, style: st }) { mut v =>
+        v.on_click(.Flip(r.id.clone()))
+        box_mark(mut v, p, on)
+        picture(mut v, p, glyph_of(r.kind, r.name), on)
+        v.col("names", ui.Box { gap: 1.0 }) { mut v =>
+            line(mut v, "t", title_of(r.kind, r.name), if on || r.is_new() { p.text } else { p.dim }, 13.0, PLAIN)
+            let note: str = kind_word(r.kind, r.name)
+            if !r.note.is_empty() { note.push(", ${r.note}") }
+            if !r.on.is_empty() { note.push(", for ${listed(r.on)}") }
+            line(mut v, "k", note, p.faint, 11.0, PLAIN)
+        }
+        if s.edits.is_empty() && !s.busy && (r.todo == "decide" || r.todo == "publish") {
+            button(mut v, p, "take", "Use shared copy", .Quiet, .Take(r.id.clone()))
+            button(mut v, p, "keep", "Share mine", .Plain, .Keep(r.id.clone()))
+        } else {
+            let tag = tag_of(r, s.edits)
+            let c = if changed || r.todo == "apply" || r.is_new() { p.accent } else if r.todo.is_empty() { p.faint } else { p.warn }
+            if !tag.is_empty() { word(mut v, "tag", tag, c, 11.5, PLAIN) }
+        }
+    }
+}
+
+fn header(s: App, mut v: ui.View<Msg>, title: str, sub: str) {
+    let p = s.colors
+    v.row("head", ui.Box { align: .Center, gap: 10.0, pad: ui.Insets { left: 28.0, top: 20.0, right: 28.0, bottom: 16.0 } }) { mut v =>
+        v.col("t", ui.Box { gap: 4.0 }) { mut v =>
+            line(mut v, "a", title, p.text, 19.0, BOLD)
+            line(mut v, "b", sub, p.dim, 12.0, PLAIN)
+        }
+        let field = v.style(ui.Style { bg: .Some(p.raised), border_w: 1.0, border: .Some(p.line), pressed_border: .Some(p.accent), pad: ui.Insets.xy(12.0, 0.0), color: .Some(if s.query.is_empty() { p.faint } else { p.text }), caret_ink: .Some(p.accent), font: ui.Font.sized(12.5, PLAIN) })
+        v.field("find", "Find", s.query, ui.FieldSpec { w: .Fixed(if slim(v) { 130.0 } else { 220.0 }), h: .Fixed(32.0), style: field }, { move t => .Search(t) })
+        button(mut v, p, "again", "󰑐", .Quiet, .Refresh)
+    }
+}
+
+fn main_side(s: App, mut v: ui.View<Msg>) {
+    let p = s.colors
+    v.col("main", ui.Box { h: .Fill }) { mut v =>
+        if s.page is .Share { share_page(s, mut v); return }
+        let c = s.counts()
+        let title: str = match s.page { .Waiting => "Waiting", .Group(g) => GROUPS[g], _ => "Everything" }
+        header(s, mut v, title, if s.page is .Waiting { "What changed, and what is new" } else { "Tick what this computer should have" })
+        let parts = s.parts()
+        if parts.is_empty() {
+            v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
+                if s.query.is_empty() && s.page is .Waiting {
+                    sign(mut v, "󰄬", p.good, 40.0)
+                    word(mut v, "a", "Everything is up to date", p.text, 15.0, BOLD)
+                    word(mut v, "b", "Changes from your other computers show up here.", p.dim, 12.5, PLAIN)
+                } else { word(mut v, "a", if s.query.is_empty() { "Nothing is shared yet." } else { "Nothing matches." }, p.dim, 13.0, PLAIN) }
+            }
+        } else {
+            v.scroll("list", ui.Box { h: .Fill, pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 20.0 } }) { mut v =>
+                for part in parts {
+                    v.row("h ${part.title}", ui.Box { h: .Fixed(36.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+                        word(mut v, "t", part.title, p.dim, 11.5, BOLD)
+                        word(mut v, "n", "${part.rows.len()}", p.faint, 11.5, PLAIN)
+                    }
+                    for r in part.rows { item_row(s, r, mut v) }
+                }
+            }
+        }
+        footer(s, c, mut v)
+    }
+}
+
+fn bar(s: App, mut v: ui.View<Msg>, text: str, c: ui.Color, buttons: |mut ui.View<Msg>| -> ()) {
+    let p = s.colors
+    rule(mut v, p, "r")
+    let st = v.style(ui.Style { bg: .Some(p.side), pad: ui.Insets.xy(28.0, 0.0) })
+    v.row("bar", ui.Box { h: .Fixed(60.0), align: .Center, gap: 8.0, style: st }) { mut v =>
+        line(mut v, "t", text, c, 12.5, PLAIN)
+        buttons(mut v)
+    }
+}
+
+fn footer(s: App, c: Counts, mut v: ui.View<Msg>) {
+    let p = s.colors
+    if !s.edits.is_empty() {
+        let .Some(r) = s.report else { return }
+        let (want, skip) = r.changes(s.edits)
+        let text: str = if !s.note.is_empty() { s.note.clone() } else if skip.is_empty() { "${want.len()} to add" } else if want.is_empty() { "${skip.len()} to ignore" } else { "${want.len()} to add, ${skip.len()} to ignore" }
+        bar(s, mut v, text, if s.note.is_empty() { p.text } else { p.bad }) { mut v =>
+            if s.busy { spinner(mut v, p, "spin", 18.0) } else {
+                button(mut v, p, "no", "Cancel", .Quiet, .Cancel)
+                button(mut v, p, "yes", "Save choices", .Main, .Save)
+            }
+        }
+        return
+    }
+    if !s.note.is_empty() { bar(s, mut v, s.note, p.warn) { mut _v => }; return }
+    let fresh = s.fresh().len()
+    if fresh > 0 {
+        bar(s, mut v, "${plural(fresh, "new item", "new items")} to pick from", p.text) { mut v =>
+            button(mut v, p, "no", "Ignore all", .Quiet, .IgnoreNew)
+            button(mut v, p, "yes", "Tick all", .Plain, .TickNew)
+            if c.apply > 0 { button(mut v, p, "go", "Review ${plural(c.apply, "update", "updates")}", .Main, .Review) }
+        }
+        return
+    }
+    if c.apply > 0 {
+        bar(s, mut v, "${plural(c.apply, "update", "updates")} ready for this computer", p.text) { mut v =>
+            button(mut v, p, "go", "Review and apply", .Main, .Review)
+        }
+    }
+}
+
+fn share_page(s: App, mut v: ui.View<Msg>) {
+    let p = s.colors
+    header(s, mut v, "Share from here", "Put this computer's setup on your shared list")
+    let .Some(o) = s.offers else {
+        v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 18.0 }) { mut v =>
+            if s.busy || !s.queue.is_empty() {
+                spinner(mut v, p, "spin", 28.0)
+                word(mut v, "a", "Looking through your apps and settings", p.dim, 13.0, PLAIN)
+            } else { word(mut v, "a", s.note, p.bad, 13.0, PLAIN) }
+        }
+        return
+    }
+    if o.items.is_empty() && o.held.is_empty() {
+        v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0 }) { mut v =>
+            sign(mut v, "󰄬", p.good, 40.0)
+            word(mut v, "a", "Nothing new to share", p.text, 15.0, BOLD)
+        }
+        return
+    }
+    v.scroll("list", ui.Box { h: .Fill, pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 20.0 } }) { mut v =>
+        for i in o.items {
+            let title = title_of(i.kind, i.name)
+            if !matches(title, i.id, s.query) { continue }
+            let on = s.picks.contains(i.id)
+            let st = v.style(ui.Style { hover_bg: .Some(ui.Color.mix_srgb(p.bg, p.text, 0.05)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(14.0, 0.0), border_w: 1.0, border: .Some(ui.Color.clear()), pressed_border: .Some(p.accent) })
+            v.row(i.id, ui.Box { h: .Fixed(50.0), align: .Center, gap: 14.0, style: st }) { mut v =>
+                v.on_click(.FlipOffer(i.id.clone()))
+                box_mark(mut v, p, on)
+                picture(mut v, p, glyph_of(i.kind, i.name), on)
+            v.col("names", ui.Box { gap: 1.0 }) { mut v =>
+                    line(mut v, "t", title, if on { p.text } else { p.dim }, 13.0, PLAIN)
+                    let note: str = kind_word(i.kind, i.name)
+                    if !i.note.is_empty() { note.push(", ${i.note}") }
+                    line(mut v, "k", note, p.faint, 11.0, PLAIN)
+                }
+                word(mut v, "tag", if i.tag == "new" { "not shared yet" } else { i.tag }, if i.tag == "new" { p.faint } else { p.warn }, 11.5, PLAIN)
+            }
+        }
+        if !o.held.is_empty() {
+            v.row("h held", ui.Box { h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v => word(mut v, "t", "Held back", p.dim, 11.5, BOLD) }
+            for h in o.held {
+                v.col(h.id, ui.Box { gap: 2.0, pad: ui.Insets.xy(14.0, 7.0) }) { mut v =>
+                    line(mut v, "t", h.id, p.dim, 12.5, PLAIN)
+                    line(mut v, "r", h.reason, p.warn, 11.0, PLAIN)
+                }
+            }
+        }
+    }
+    if o.items.is_empty() { return }
+    bar(s, mut v, if s.picks.is_empty() { "Tick what to share" } else { "${plural(s.picks.len(), "item", "items")} ticked" }, p.text) { mut v =>
+        if !s.picks.is_empty() { button(mut v, p, "go", "Share ${plural(s.picks.len(), "item", "items")}", .Main, .Share) }
+    }
+}
+
+// Things that open over the list
+
+fn sheet(s: App, mut v: ui.View<Msg>) {
+    let p = s.colors
+    let shade = v.style(ui.Style { bg: .Some(ui.Color.with_alpha(p.side, 0.78)), overlay: true, fade_enter: true })
+    v.col("sheet", ui.Box { h: .Fill, align: .Center, justify: .Center, style: shade }) { mut v =>
+        // Keys outside an open sheet do not reach it.
+        v.key(.Escape, ui.Mods {}, .Close)
+        match s.sheet {
+            .Review => v.key(.Enter, ui.Mods {}, .Apply),
+            .Finished => v.key(.Enter, ui.Mods {}, .Close),
+            _ => {}
+        }
+        let card = v.style(ui.Style { bg: .Some(p.bg), border_w: 2.0, border: .Some(p.accent), shadow_blur: 40.0, shadow_dy: 12.0, shadow_alpha: 0.4, clip_children: true })
+        v.col("card", ui.Box { w: .Fixed(std.f32.min(600.0, v.vp().w - 32.0)), style: card }) { mut v =>
+            let rows = s.ready()
+            let title: str = match s.sheet {
+                .Review => "Apply ${plural(rows.len(), "update", "updates")}",
+                .Undo => "Undo the last apply",
+                .Finished => if s.worked { "Done" } else { "Some of it did not work" },
+                _ => s.doing,
+            }
+            v.row("head", ui.Box { h: .Fixed(62.0), align: .Center, gap: 12.0, pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
+                if s.sheet is .Running { spinner(mut v, p, "spin", 20.0) }
+                if s.sheet is .Finished { sign(mut v, if s.worked { "󰄬" } else { "󰀦" }, if s.worked { p.good } else { p.bad }, 20.0) }
+                line(mut v, "t", title, p.text, 16.0, BOLD)
+            }
+            rule(mut v, p, "r1")
+            v.scroll("lines", ui.Box { max_h: 320.0, pad: ui.Insets.xy(24.0, 14.0) }) { mut v =>
+                if s.sheet is .Review {
+                    for i in 0..rows.len() {
+                        let r = rows[i].clone()
+                        let verb: str = match r.kind {
+                            "package" | "aur" | "custom" => "Install",
+                            "plugin" | "theme" => if r.state == "not here yet" { "Install" } else { "Update" },
+                            _ => if r.state == "not here yet" { "Add" } else { "Replace" },
+                        }
+                        v.row_ix(i, ui.Box { h: .Fixed(28.0), align: .Center, gap: 12.0 }) { mut v =>
+                            let w = v.style(ui.Style { color: .Some(if verb == "Replace" { p.warn } else { p.accent }), font: ui.Font.sized(12.5, PLAIN), text_trim: .Cap })
+                            v.text_box("v", verb, .Fixed(64.0), .Fixed(20.0), w)
+                            line(mut v, "t", title_of(r.kind, r.name), p.text, 12.5, PLAIN)
+                            if verb == "Replace" { word(mut v, "b", "backup kept", p.faint, 11.0, PLAIN) }
+                        }
+                    }
+                } else if s.log.is_empty() {
+                    line(mut v, "wait", if s.sheet is .Running { "Working" } else { "No changes were needed." }, p.dim, 12.5, PLAIN)
+                } else {
+                    for i in 0..s.log.len() { v.row_ix(i, ui.Box { h: .Fixed(24.0), align: .Center }) { mut v => line(mut v, "t", s.log[i], p.dim, 12.0, PLAIN) } }
+                }
+            }
+            if s.sheet is .Review && needs_terminal(rows) {
+                v.col("hint", ui.Box { pad: ui.Insets { left: 24.0, top: 0.0, right: 24.0, bottom: 14.0 } }) { mut v =>
+                    line(mut v, "t", "A terminal opens for this, because apps need your password.", p.dim, 12.0, PLAIN)
+                }
+            }
+            rule(mut v, p, "r2")
+            let foot = v.style(ui.Style { bg: .Some(p.side) })
+            v.row("foot", ui.Box { h: .Fixed(60.0), align: .Center, justify: .End, gap: 8.0, pad: ui.Insets.xy(24.0, 0.0), style: foot }) { mut v =>
+                match s.sheet {
+                    .Review => {
+                        button(mut v, p, "no", "Cancel", .Quiet, .Close)
+                        button(mut v, p, "yes", "Apply", .Main, .Apply)
+                    }
+                    .Undo => {
+                        let some = !s.log.is_empty() && s.log[0].starts_with("Put back")
+                        button(mut v, p, "no", if some { "Cancel" } else { "Close" }, .Quiet, .Close)
+                        if some { button(mut v, p, "yes", "Put these back", .Main, .UndoNow) }
+                    }
+                    .Running => word(mut v, "t", "This can take a moment", p.faint, 12.0, PLAIN),
+                    _ => {
+                        for l in s.log { if l.starts_with("If the bar") { button(mut v, p, "bar", "Restart the bar", .Plain, .RestartBar); break } }
+                        button(mut v, p, "ok", "Close", .Main, .Close)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Before this computer is set up
+
+fn choice(s: App, mut v: ui.View<Msg>, key: str, title: str, sub: str, on: bool, move msg: Msg) {
+    let p = s.colors
+    let st = v.style(ui.Style {
+        bg: .Some(if on { ui.Color.mix_srgb(p.bg, p.accent, 0.1) } else { ui.Color.clear() }), hover_bg: .Some(ui.Color.mix_srgb(p.bg, p.accent, 0.13))
+        border_w: 1.0, border: .Some(if on { p.accent } else { p.line }), pad: ui.Insets.xy(16.0, 12.0)
+    })
+    v.col(key, ui.Box { gap: 4.0, style: st }) { mut v =>
+        v.on_click(move msg)
+        line(mut v, "t", title, p.text, 13.0, if on { BOLD } else { PLAIN })
+        line(mut v, "s", sub, p.dim, 11.5, PLAIN)
+    }
+}
+
+fn welcome(s: App, mut v: ui.View<Msg>) {
+    let p = s.colors
+    v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("card", ui.Box { w: .Fixed(std.f32.min(500.0, v.vp().w - 48.0)), gap: 20.0 }) { mut v =>
+            sign(mut v, "󰍺", p.accent, 44.0)
+            if s.trouble is .Missing {
+                word(mut v, "t", "One piece is missing", p.text, 20.0, BOLD)
+                line(mut v, "a", "This window needs omarchy-roster 0.3.0 or newer.", p.dim, 13.0, PLAIN)
+                line(mut v, "b", "github.com/itsMattGuenther/omarchy-roster", p.accent, 13.0, PLAIN)
+                button(mut v, p, "again", "Check again", .Main, .Refresh)
+                return
+            }
+            v.col("t", ui.Box { gap: 6.0 }) { mut v =>
+                line(mut v, "a", "Set up this computer", p.text, 20.0, BOLD)
+                line(mut v, "b", "Your computers share one list. Each picks what it wants.", p.dim, 12.5, PLAIN)
+            }
+            let field = v.style(ui.Style { bg: .Some(p.raised), border_w: 1.0, border: .Some(p.line), pressed_border: .Some(p.accent), pad: ui.Insets.xy(14.0, 0.0), color: .Some(p.text), caret_ink: .Some(p.accent), font: ui.Font.sized(13.0, PLAIN) })
+            v.col("name", ui.Box { gap: 6.0 }) { mut v =>
+                line(mut v, "l", "Name, different on each computer", p.dim, 12.0, PLAIN)
+                v.field("f", "laptop", s.name, ui.FieldSpec { h: .Fixed(38.0), style: field }, { move t => .Name(t) })
+            }
+            v.col("where", ui.Box { gap: 8.0 }) { mut v =>
+                line(mut v, "l", "Where the list lives", p.dim, 12.0, PLAIN)
+                choice(s, mut v, "gh", "My GitHub account", "A private repo that only you can open", s.github, .UseGithub(true))
+                choice(s, mut v, "git", "Another private git repo", "Paste its address", !s.github, .UseGithub(false))
+                if !s.github { v.field("addr", "git@example.com:me/setup.git", s.address, ui.FieldSpec { h: .Fixed(38.0), style: field }, { move t => .Address(t) }) }
+            }
+            if !s.note.is_empty() { line(mut v, "note", s.note, p.bad, 12.0, PLAIN) }
+            v.row("go", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                if s.busy { spinner(mut v, p, "spin", 20.0) }
+                else {
+                    if !s.name.trim().is_empty() && (s.github || !s.address.trim().is_empty()) { button(mut v, p, "yes", "Set up", .Main, .SetUp) }
+                    if s.note.contains("not signed in") { button(mut v, p, "sign", "Sign in to GitHub", .Plain, .SignIn) }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Omarchy Roster
+Comment=Keep your Omarchy computers in step
+Exec="@APP@"
+Icon=omarchy-roster
+Terminal=false
+Categories=Settings;Utility;
+Keywords=sync;settings;plugins;apps;
+StartupWMClass=omarchy-roster

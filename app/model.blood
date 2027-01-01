@@ -1,0 +1,156 @@
+/// What `omarchy-roster --json` says, and what follows from it. Nothing here draws or runs programs.
+namespace roster_app
+
+@derive(std.Json, Eq)
+pub struct Row {
+    pub id: str, pub kind: str, pub name: str, pub note: str,
+    pub want: bool, pub decided: bool, pub here: bool, pub state: str, pub todo: str,
+    pub on: Vec<str>,
+}
+
+@derive(std.Json, Eq)
+pub struct Report { pub version: str, pub computer: str, pub fresh: bool, pub computers: Vec<str>, pub items: Vec<Row> }
+
+@derive(std.Json, Eq)
+pub struct Offer { pub id: str, pub kind: str, pub name: str, pub note: str, pub tag: str, pub ticked: bool }
+
+@derive(std.Json, Eq)
+pub struct Held { pub id: str, pub reason: str }
+
+@derive(std.Json, Eq)
+pub struct Offers { pub items: Vec<Offer>, pub held: Vec<Held>, pub system: u64 }
+
+/// A tick that is changed but not saved.
+@derive(Eq)
+pub struct Edit { pub id: str, pub want: bool }
+
+@derive(Copy, Eq, Show)
+pub struct Counts { pub apply: u64 = 0, pub publish: u64 = 0, pub decide: u64 = 0, pub fresh: u64 = 0 }
+
+pub fn Counts.total(c: Counts) -> u64 { c.apply + c.publish + c.decide + c.fresh }
+
+/// The last part of a folder, the path below .config for a file, and the name of anything else.
+pub fn title_of(kind: str, name: str) -> str {
+    if kind == "folder" {
+        let last: str = name.clone()
+        for part in name.split("/") { last = part.clone() }
+        return last
+    }
+    if kind == "file" && name.starts_with(".config/") { return name[8..name.len()].clone() }
+    name.clone()
+}
+
+/// What sort of thing an item is, in a few words.
+pub fn kind_word(kind: str, name: str) -> str {
+    match kind {
+        "package" => "App",
+        "aur" => "App from the AUR",
+        "plugin" => "Plugin",
+        "theme" => "Theme",
+        "folder" => if name.contains("/themes/") { "Your own theme" } else { "Your own plugin" },
+        "file" => "Settings file",
+        _ => "Custom install",
+    }
+}
+
+/// The picture for a kind of item, from the Nerd Font.
+pub fn glyph_of(kind: str, name: str) -> str {
+    match kind {
+        "package" | "aur" => "󰀻",
+        "theme" => "󰏘",
+        "folder" => if name.contains("/themes/") { "󰏘" } else { "󰐱" },
+        "plugin" => "󰐱",
+        "file" => "󰈙",
+        _ => "󰏗",
+    }
+}
+
+/// The names as a short list: "a", "a and b", "a, b and c".
+pub fn listed(names: Vec<str>) -> str {
+    let out: str = ""
+    for i in 0..names.len() {
+        if i > 0 { out.push(if i + 1 == names.len() { " and " } else { ", " }) }
+        out.push(names[i])
+    }
+    out
+}
+
+/// 0 plugins and themes, 1 settings, 2 apps, 3 other.
+pub fn group_of(kind: str) -> u64 {
+    match kind {
+        "plugin" | "theme" | "folder" => 0,
+        "file" => 1,
+        "package" | "aur" => 2,
+        _ => 3,
+    }
+}
+
+pub const GROUPS: [str; 4] = ["Plugins and themes", "Settings", "Apps", "Other"]
+
+/// A new item that is already here needs no decision.
+pub fn Row.is_new(r: Row) -> bool { !r.decided && !r.here }
+
+pub fn edit_of(edits: Vec<Edit>, id: str) -> Option<bool> {
+    for e in edits { if e.id == id { return .Some(e.want) } }
+    .None
+}
+
+pub fn ticked(r: Row, edits: Vec<Edit>) -> bool { edit_of(edits, r.id) ?? r.want }
+
+/// Flips one tick. Flipping it back leaves nothing to save.
+pub fn flip(r: Row, mut edits: Vec<Edit>) {
+    let to = !ticked(r, edits)
+    for i in 0..edits.len() {
+        if edits[i].id == r.id {
+            let _ = try edits.remove(i)
+            break
+        }
+    }
+    if to != r.want { edits.push(Edit { id: r.id.clone(), want: to }) }
+}
+
+pub fn Report.counts(r: Report) -> Counts {
+    let c = Counts {}
+    for i in r.items {
+        match i.todo {
+            "apply" => c.apply += 1,
+            "publish" => c.publish += 1,
+            "decide" => c.decide += 1,
+            _ => if i.is_new() { c.fresh += 1 },
+        }
+    }
+    c
+}
+
+/// What saving would record. New items that were not touched stay new.
+pub fn Report.changes(r: Report, edits: Vec<Edit>) -> (Vec<str>, Vec<str>) {
+    let want: Vec<str> = []
+    let skip: Vec<str> = []
+    for i in r.items {
+        match edit_of(edits, i.id) {
+            .Some(true) => want.push(i.id.clone()),
+            .Some(false) => skip.push(i.id.clone()),
+            .None => {}
+        }
+    }
+    (want, skip)
+}
+
+pub fn plural(n: u64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
+
+/// The last line a program printed, as a sentence.
+pub fn complaint(text: str) -> str {
+    let last: str = ""
+    for l in text.lines() { if !l.trim().is_empty() { last = l.trim() } }
+    if last.starts_with("omarchy-roster: ") { last = last[16..last.len()].clone() }
+    if last.is_empty() { return "Something went wrong. Run omarchy-roster status in a terminal to see more." }
+    "${last[0..1].upper()}${last[1..last.len()]}"
+}
+
+/// A word that is safe in a shell command.
+pub fn quoted(s: str) -> str { "'${s.replace("'", "'\\''")}'" }
+
+pub fn matches(title: str, id: str, query: str) -> bool {
+    let q = query.trim().lower()
+    q.is_empty() || title.lower().contains(q) || id.lower().contains(q)
+}

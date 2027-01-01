@@ -1,0 +1,13 @@
+/// The window for omarchy-roster. It runs that program for every check and change.
+Package {
+    name: "roster_app"
+    version: "0.3.0"
+    toolchain: "0.0.30"
+    entry: "roster_app.main"
+    deps: [
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+}

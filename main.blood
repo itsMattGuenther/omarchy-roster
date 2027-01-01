@@ -18,12 +18,15 @@ priv fn help() -> str {
 
   --dry-run   with apply, publish or undo: show the plan only
   --yes       do not ask before making changes
+  --json      with status or publish --dry-run: print it for other programs, such as the app
   --all       with publish: include system packages. With choose: include items already here
 
 ITEM is the id that status prints, such as package:btop or plugin:acme.music.
 Skipping an item never removes it from a computer.
 "#
 }
+
+priv fn version() -> str { "0.3.0" }
 
 priv fn out(s: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$s\n") }
 
@@ -209,7 +212,7 @@ priv fn rank(it: Item) -> u64 {
     }
 }
 
-priv fn cmd_publish(c: Ctx, omarchy: str, only: Vec<str>, dry: bool, yes: bool, all: bool)
+priv fn cmd_publish(c: Ctx, omarchy: str, only: Vec<str>, dry: bool, yes: bool, all: bool, json: bool)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
     pull(c)?
     let cat = load_catalog(c)?
@@ -227,12 +230,14 @@ priv fn cmd_publish(c: Ctx, omarchy: str, only: Vec<str>, dry: bool, yes: bool, 
     let offers: Vec<Item> = []
     let patches: Vec<str> = []
     let hidden: u64 = 0
+    let held: Vec<Held> = []
     make_parent(spare_index(c.home))?
     let seen = scan(c.home, omarchy, extra, spare_index(c.home))
     // Widgets and settings first, then apps, then what most people leave out.
     seen.sort_by { (a: Found, b: Found) -> Ordering => rank(a.item).cmp(rank(b.item)) }
     let labels: Vec<str> = []
     let ticked: Vec<str> = []
+    let tags: Vec<str> = []
     for f in seen {
         let id = f.item.id()
         if !only.is_empty() && !only.contains(id) { continue }
@@ -241,7 +246,7 @@ priv fn cmd_publish(c: Ctx, omarchy: str, only: Vec<str>, dry: bool, yes: bool, 
             continue
         }
         if !f.hold.is_empty() {
-            out("Held back: $id (${f.hold})")
+            held.push(Held { id, reason: f.hold.clone() })
             continue
         }
         let tick = true
@@ -252,7 +257,7 @@ priv fn cmd_publish(c: Ctx, omarchy: str, only: Vec<str>, dry: bool, yes: bool, 
             let st = status_of(c, old, synced)?
             if st is .Same | .Missing | .ChangedShared { continue }
             if old.kind == "file" && hash_text(rendered(c, old)?) != old.hash {
-                out("Held back: $id (this computer has only part of it. Publish it from a computer that has all of it)")
+                held.push(Held { id, reason: "this computer has only part of it. Publish it from a computer that has all of it" })
                 continue
             }
             tick = st is .ChangedHere
@@ -264,9 +269,23 @@ priv fn cmd_publish(c: Ctx, omarchy: str, only: Vec<str>, dry: bool, yes: bool, 
         let l = label(f.item, tag)
         if tick || only.contains(id) { ticked.push(l.clone()) }
         labels.push(l)
+        tags.push(tag)
         offers.push(f.item.clone())
         patches.push(f.patch.clone())
     }
+    if json {
+        let rows: Vec<Offer> = []
+        for i in 0..offers.len() {
+            let it = offers[i].clone()
+            rows.push(Offer {
+                id: it.id(), kind: it.kind.clone(), name: it.name.clone(), note: it.note.clone(),
+                tag: tags[i].clone(), ticked: ticked.contains(labels[i]),
+            })
+        }
+        out(std.json.encode(Offers { items: rows, held, system: hidden }))
+        return
+    }
+    for h in held { out("Held back: ${h.id} (${h.reason})") }
     if hidden > 0 { out("Not shown: $hidden system packages (add --all to see them)") }
     if offers.is_empty() {
         out("Nothing new to share.")
@@ -353,6 +372,45 @@ priv fn status_word(s: Status) -> str {
         .ChangedBoth => "edited here and elsewhere",
         .Differs => "differs from the shared copy",
     }
+}
+
+/// What is left to do for an item this computer wants.
+priv fn todo_word(s: Status) -> str {
+    match s {
+        .Same => "",
+        .Missing | .ChangedShared | .Differs => "apply",
+        .ChangedHere => "publish",
+        .ChangedBoth => "decide",
+    }
+}
+
+/// The same facts as `status`, for the app. Without a connection it reports the last known list.
+priv fn cmd_status_json(c: Ctx, version: str) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
+    let pulled: Result<(), RosterError> = try { pull(c)? }
+    let me = load_computer(c)?
+    let synced = load_synced(c)?
+    let all: Vec<Computer> = []
+    for e in list("${c.store}/computers") {
+        if e.name.ends_with(".json") { all.push(load_json<Computer>("${c.store}/computers/${e.name}")?) }
+    }
+    all.sort_by { (a: Computer, b: Computer) -> Ordering => a.name.cmp(b.name) }
+    let names: Vec<str> = []
+    for other in all { names.push(other.name.clone()) }
+    let rows: Vec<Row> = []
+    for it in load_catalog(c)?.items {
+        let want = choice_of(me, it.id())
+        let st = status_of(c, it, synced)?
+        let on: Vec<str> = []
+        for other in all { if choice_of(other, it.id()) ?? false { on.push(other.name.clone()) } }
+        rows.push(Row {
+            id: it.id(), kind: it.kind.clone(), name: it.name.clone(), note: it.note.clone(),
+            want: want ?? false, decided: want.is_some(), here: st is .Same,
+            state: status_word(st), todo: if want ?? false { todo_word(st) } else { "" },
+            on: move on,
+        })
+    }
+    let report = Report { version: version.clone(), computer: c.name.clone(), fresh: pulled is .Ok(_), computers: names, items: rows }
+    out(std.json.encode(report))
 }
 
 priv fn cmd_status(c: Ctx) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
@@ -574,12 +632,14 @@ priv fn dispatch(args: Vec<str>) -> u8
     let dry = false
     let yes = false
     let all = false
+    let json = false
     for i in 1..std.num.max(args.len(), 1) {
         // A custom command may hold any text, flags included.
         if verb == "custom" { rest.push(args[i].clone()) }
         else if args[i] == "--dry-run" { dry = true }
         else if args[i] == "--yes" { yes = true }
         else if args[i] == "--all" { all = true }
+        else if args[i] == "--json" && (verb == "status" || verb == "publish") { json = true }
         else if args[i].starts_with("-") { fail err("unknown option ${args[i]}") }
         else { rest.push(args[i].clone()) }
     }
@@ -588,7 +648,7 @@ priv fn dispatch(args: Vec<str>) -> u8
         return 0
     }
     if verb == "version" || verb == "--version" {
-        out("omarchy-roster 0.2.0")
+        out("omarchy-roster ${version()}")
         return 0
     }
     let home = std.sys.Env.var("HOME") ?? ""
@@ -602,12 +662,12 @@ priv fn dispatch(args: Vec<str>) -> u8
     if !safe_name(cfg.name) { fail err("the computer name in ${config_path(home)} is not usable") }
     let c = Ctx { home: home.clone(), name: cfg.name.clone(), store: cfg.store.clone() }
     match verb {
-        "publish" => cmd_publish(c, std.sys.Env.var("OMARCHY_PATH") ?? "/usr/share/omarchy", rest, dry, yes, all)?,
+        "publish" => cmd_publish(c, std.sys.Env.var("OMARCHY_PATH") ?? "/usr/share/omarchy", rest, dry, yes, all, json)?,
         "connect" => cmd_connect(c, rest)?,
         "choose" => cmd_choose(c, all)?,
         "want" => cmd_mark(c, rest, true)?,
         "skip" => cmd_mark(c, rest, false)?,
-        "status" => cmd_status(c)?,
+        "status" => if json { cmd_status_json(c, version())? } else { cmd_status(c)? },
         "apply" => return cmd_apply(c, rest, dry, yes)?,
         "undo" => cmd_undo(c, dry, yes)?,
         "custom" => cmd_custom(c, rest)?,

@@ -2,7 +2,7 @@
 
 Keeps several Omarchy computers in step. Each computer has its own list of what to install and what to ignore.
 
-It works in the terminal. There is no bar widget yet.
+It is an app with its own window, and a terminal command that does the same things. The window uses the colors and font of your Omarchy theme.
 
 It needs Omarchy 4, which comes with the tools it uses.
 
@@ -11,13 +11,41 @@ It needs Omarchy 4, which comes with the tools it uses.
 ## Install
 
 ```sh
+cd /tmp
+curl -fLO https://github.com/itsMattGuenther/omarchy-roster/releases/latest/download/omarchy-roster-linux-x86_64.tar.gz
+tar xf omarchy-roster-linux-x86_64.tar.gz
+omarchy-roster-linux-x86_64/install.sh
+```
+
+Then open **Omarchy Roster** from the app launcher. Everything goes in your home folder, without sudo.
+
+To share through GitHub, sign in once on each computer. Pick GitHub.com and HTTPS, and say yes to signing in Git with your GitHub login. The setup screen also has a button for this.
+
+```sh
+gh auth login
+```
+
+On a computer without a screen, only the terminal command is needed:
+
+```sh
 curl -fL -o /tmp/omarchy-roster https://github.com/itsMattGuenther/omarchy-roster/releases/latest/download/omarchy-roster
 install -Dm755 /tmp/omarchy-roster ~/.local/bin/omarchy-roster
 ```
 
-To remove it, delete `~/.local/bin/omarchy-roster`, `~/.config/omarchy-roster`, `~/.local/share/omarchy-roster` and `~/.local/state/omarchy-roster`. The last one holds your backups.
+To remove it, run `~/.local/lib/omarchy-roster/install.sh --remove`. That keeps your settings and backups, in the folders named `omarchy-roster` in `~/.config`, `~/.local/share` and `~/.local/state`.
 
-## Use
+## The window
+
+- **Waiting** shows what changed and what is new. Tick what this computer should have, save, then review and apply.
+- **Everything**, or one kind of item, shows the whole list. Untick something to ignore it here.
+- **Share from here** puts this computer's apps, plugins and settings on the shared list.
+- **Undo last apply** puts back the files it replaced.
+
+Installing apps opens a terminal window, because that asks for your password. Keys: arrows or `j` and `k` to move, space to tick, `/` to search, Ctrl+R to check again, Ctrl+Q to close.
+
+The window does not work with screen readers yet. The terminal command does everything it does.
+
+## In the terminal
 
 On the computer that already has your setup:
 
@@ -110,10 +138,12 @@ BLOOD_CPU=generic blood build -o omarchy_roster
 
 `BLOOD_CPU=generic` lets the program run on older processors.
 
+The window is the separate program in `app/`. It also needs Clang 19 or newer and [wgpu-native](https://github.com/gfx-rs/wgpu-native/releases) 29, with Clang told where to find it. `app/packaging/pack.sh` builds both and makes the download.
+
 ## Test
 
 ```sh
-blood test
+blood test && (cd app && blood test)
 BLOOD_CPU=generic blood build -o omarchy_roster && bash tests/two-computers.sh
 ```
 

@@ -78,6 +78,7 @@ o=$(on desk publish --dry-run)
 has "$o" "[x] package:example-app"; has "$o" "[ ] package:nvidia-example"; has "$o" "[ ] file:.config/hypr/monitors.lua"
 has "$o" "Held back: file:.config/mise/config.toml"
 has "$o" "[x] plugin:acme.music  (with your edits)"; has "$o" "[ ] package:python-example"; has "$o" "Not shown: 1 system"
+[[ $(on desk publish --json | jq -c '[(.items[] | select(.id == "package:example-app") | .ticked), (.held | length > 0), .system]') == '[true,true,1]' ]]
 hasnt "$o" package:sudo; hasnt "$o" stock-app; hasnt "$o" foot.ini; has "$(on desk publish --dry-run --all)" "[ ] package:sudo"
 [[ $(git -C "$d/omarchy/plugins/acme.music" status --porcelain | wc -l) == 2 ]]
 on desk publish --yes >/dev/null
@@ -93,11 +94,16 @@ l=$t/lap/.config; mkdir -p "$l/hypr" "$l/omarchy/plugins"
 echo example-app >"$t/lap/pkgs"; echo 'kb=de' >"$l/hypr/input.lua"; echo '{}' >"$l/omarchy/shell.json"
 on lap init laptop "$t/hub.git" >/dev/null
 has "$(on lap status)" "package:example-paint: not decided"
+j=$(on lap status --json); [[ $(jq -r '.computer, .fresh' <<<"$j" | xargs) == "laptop true" ]]
+[[ $(jq -c '.items[] | select(.id == "package:example-paint") | [.want, .decided, .here, .todo]' <<<"$j") == '[false,false,false,""]' ]]
+[[ $(jq -c '[.computers, (.items[] | select(.id == "package:example-paint") | .on)]' <<<"$j") == '[["desktop"],["desktop"]]' ]]
+mv "$t/hub.git" "$t/away"; [[ $(on lap status --json 2>/dev/null | jq .fresh) == false ]]; mv "$t/away" "$t/hub.git"
 has "$(on lap apply --yes)" "everything on its list"
 on lap want package:example-paint package:gone plugin:acme.music folder:.config/omarchy/plugins/me.weather custom:dictate \
   file:.config/hypr/input.lua file:.config/hypr/autostart.lua file:.config/omarchy/shell.json \
   file:.config/omarchy/hooks/post-boot.d/hi >/dev/null
 on lap skip custom:dictate folder:.config/omarchy/plugins/acme.mixer >/dev/null
+[[ $(on lap status --json | jq -r '.items[] | select(.id == "package:example-paint") | .todo') == apply ]]
 o=$(on lap apply --dry-run); has "$o" "Install  package:example-paint"; has "$o" "Replace  file:.config/hypr/input.lua"; hasnt "$o" dictate
 [[ $(cat "$l/hypr/input.lua") == kb=de ]]
 rc=0; o=$(on lap apply --yes) || rc=$?

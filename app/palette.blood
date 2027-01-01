@@ -1,0 +1,69 @@
+/// Colors from the active Omarchy theme.
+namespace roster_app
+
+@derive(Copy, Eq)
+pub struct Palette {
+    pub light: bool = false
+    pub bg: ui.Color
+    pub side: ui.Color
+    pub raised: ui.Color
+    pub text: ui.Color
+    pub dim: ui.Color
+    pub faint: ui.Color
+    pub line: ui.Color
+    pub accent: ui.Color
+    /// Text on top of the accent color.
+    pub on_accent: ui.Color
+    pub good: ui.Color
+    pub warn: ui.Color
+    pub bad: ui.Color
+}
+
+priv fn hex(text: str, key: str, fallback: u32) -> u32 {
+    for l in text.lines() {
+        let at = l.find("=") ?? continue
+        if l[0..at].trim() != key { continue }
+        let v = l[at + 1..l.len()].trim().replace("\"", "").replace("#", "")
+        if v.len() != 6 { return fallback }
+        let n: u32 = 0
+        for i in 0..6u64 {
+            let b = v.byte(i)
+            let d: u8 = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 }
+                else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { return fallback }
+            n = n * 16 + d.to_u32()
+        }
+        return n
+    }
+    fallback
+}
+
+priv fn shade(rgb: u32) -> u32 { ((rgb >> 16) & 255) * 3 + ((rgb >> 8) & 255) * 6 + (rgb & 255) }
+
+priv fn apart(a: u32, b: u32) -> u32 { if shade(a) > shade(b) { shade(a) - shade(b) } else { shade(b) - shade(a) } }
+
+/// Reads a theme's colors.toml. Missing colors fall back to Tokyo Night.
+pub fn palette(text: str) -> Palette {
+    let bg = hex(text, "background", 0x1a1b26)
+    let fg = hex(text, "foreground", 0xa9b1d6)
+    let bright = hex(text, "bright_foreground", fg)
+    let light = shade(bg) > shade(fg)
+    let b = ui.Color.from_rgb(bg, 1.0)
+    let f = ui.Color.from_rgb(bright, 1.0)
+    let accent = hex(text, "accent", 0x7aa2f7)
+    let side = hex(text, "dark_background", bg)
+    Palette {
+        light,
+        bg: b,
+        side: ui.Color.from_rgb(side, 1.0),
+        raised: ui.Color.mix_srgb(b, f, 0.06),
+        text: f,
+        dim: ui.Color.mix_srgb(b, f, 0.78),
+        faint: ui.Color.mix_srgb(b, f, 0.6),
+        line: ui.Color.mix_srgb(b, f, 0.14),
+        accent: ui.Color.from_rgb(accent, 1.0),
+        on_accent: if apart(accent, bright) > apart(accent, bg) { f } else { b },
+        good: ui.Color.from_rgb(hex(text, "green", 0x9ece6a), 1.0),
+        warn: ui.Color.from_rgb(hex(text, "yellow", 0xe0af68), 1.0),
+        bad: ui.Color.from_rgb(hex(text, "red", 0xf7768e), 1.0),
+    }
+}

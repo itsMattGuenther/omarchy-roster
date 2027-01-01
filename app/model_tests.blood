@@ -1,0 +1,50 @@
+namespace roster_app
+
+fn item(id: str, want: bool, decided: bool, here: bool, todo: str) -> Row {
+    let at = id.find(":") ?? 0
+    Row { id: id.clone(), kind: id[0..at].clone(), name: id[at + 1..id.len()].clone(), note: "", want, decided, here, state: "", todo: todo.clone(), on: [] }
+}
+
+fn sample() -> Report {
+    Report { version: "0.3.0", computer: "laptop", fresh: true, computers: [], items: [
+        item("file:.config/hypr/input.lua", true, true, false, "apply"),
+        item("folder:.config/omarchy/plugins/me.weather", true, true, false, "publish"),
+        item("package:new", false, false, false, ""),
+        item("package:present", false, false, true, ""),
+        item("package:off", false, true, true, ""),
+    ] }
+}
+
+test "counts what is waiting" {
+    let c = sample().counts()
+    assert c == Counts { apply: 1, publish: 1, decide: 0, fresh: 1 }
+    assert c.total() == 3
+}
+
+test "names are short" {
+    let r = sample()
+    assert title_of(r.items[0].kind, r.items[0].name) == "hypr/input.lua"
+    assert title_of(r.items[1].kind, r.items[1].name) == "me.weather"
+}
+
+test "flipping twice leaves nothing to save" {
+    let r = sample()
+    let e: Vec<Edit> = []
+    flip(r.items[4], mut e)
+    assert ticked(r.items[4], e) && e.len() == 1
+    flip(r.items[4], mut e)
+    assert e.is_empty()
+}
+
+test "saving records only what was changed" {
+    let r = sample()
+    let e: Vec<Edit> = []
+    flip(r.items[4], mut e)
+    let (want, skip) = r.changes(e)
+    assert want == ["package:off"] && skip.is_empty()
+}
+
+test "complaints and shell words" {
+    assert complaint("x\nomarchy-roster: could not reach it\n") == "Could not reach it"
+    assert quoted("a'b c") == "'a'\\''b c'"
+}

@@ -1,0 +1,80 @@
+namespace roster_app
+
+fn read(path: str) -> str needs { std.sys.Fs } {
+    let got: Option<str> = try std.sys.Fs.read_text(path)
+    got ?? ""
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let home = std.sys.Env.var("HOME") ?? ""
+        let theme_path: str = "${std.sys.Env.var("XDG_STATE_HOME") ?? "$home/.local/state"}/omarchy/current/theme/colors.toml"
+        let mine: str = "$home/.local/bin/omarchy-roster"
+        let there: Option<bool> = try std.sys.Fs.exists(mine)
+        let theme = read(theme_path)
+        let s = App {
+            home: home.clone(), program: if there ?? false { mine.clone() } else { "omarchy-roster" },
+            colors: palette(theme), theme: theme.clone(), name: read("/etc/hostname").trim(),
+        }
+        s.check()
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        r.font(PLAIN, "monospace", 0)
+        r.font(BOLD, "monospace", 3)
+        let job: Option<Job> = .None
+        defer if move job is .Some(j) { Job.drop(move j) }
+        let front = true
+        let running = true
+        while running {
+            r.set_idle_wait_ms(if job is .Some(_) || !s.queue.is_empty() { 30 } else { 500 })
+            running = r.next(
+                mut s,
+                { s, mut sh =>
+                    sh.window_with(ui.app.MAIN, "omarchy-roster", ui.app.WindowSpec {
+                        kind: .Standard { initial_size: ui.Size { w: 1060.0, h: 720.0 }, min: .Some(ui.Size { w: 480.0, h: 400.0 }) }
+                        theme: if s.colors.light { .Light } else { .Dark }, capacity: 4096
+                    })
+                    sh.every("tick", std.time.millis(500), .Tick)
+                },
+                { _w, s, mut v => draw(s, mut v) },
+                { mut s, move msg, mut cmds => s.update(move msg, mut cmds) },
+            )
+            // Programs run beside the window, one after another.
+            if std.mem.replace(mut job, .None) is .Some(j) {
+                let over = j.pump()
+                if s.sheet is .Running {
+                    let before = s.log.len()
+                    s.take_log(j.so_far())
+                    if s.log.len() != before { r.invalidate(ui.app.MAIN) }
+                }
+                if over {
+                    s.finish(Job.finish(move j))
+                    r.invalidate(ui.app.MAIN)
+                } else if std.mem.replace(mut job, .Some(move j)) is .Some(old) { Job.drop(move old) }
+            }
+            if job is .None && !s.queue.is_empty() {
+                let next: Option<Task> = try s.queue.remove(0)
+                if next is .Some(t) {
+                    let started: Option<Job> = try Job.start(t)
+                    if move started is .Some(j) {
+                        if std.mem.replace(mut job, .Some(move j)) is .Some(old) { Job.drop(move old) }
+                    } else { s.finish(Outcome { kind: t.kind.clone(), ok: false, out: "", err: "" }) }
+                    r.invalidate(ui.app.MAIN)
+                }
+            }
+            let busy = job is .Some(_)
+            if busy != s.busy { s.busy = busy; r.invalidate(ui.app.MAIN) }
+            // The theme can change while the window is open.
+            let now = read(theme_path)
+            if now != s.theme && !now.is_empty() {
+                s.colors = palette(now)
+                s.theme = now
+                r.invalidate(ui.app.MAIN)
+            }
+            let info = r.window(ui.app.MAIN) ?? ui.WindowInfo {}
+            if info.focused && !front && !s.busy && s.sheet is .None { s.check() }
+            front = info.focused
+        }
+    }
+    0
+}

@@ -1,0 +1,47 @@
+/// Running one program at a time without stopping the window.
+namespace roster_app
+
+pub enum JobKind { Status, Offers, Save, Publish, Apply, UndoPlan, Undo, Init, Terminal }
+
+/// A program waiting for its turn.
+pub struct Task { pub kind: JobKind, pub argv: Vec<str> }
+
+pub linear struct Job { kind: JobKind, child: std.sys.IoChild, out: std.bytes.Bytes, err: std.bytes.Bytes }
+
+pub struct Outcome { pub kind: JobKind, pub ok: bool, pub out: str, pub err: str }
+
+pub fn Job.start(t: Task) -> Job needs { std.sys.Process } fails { std.sys.IoError } {
+    let child = std.sys.spawn_io(std.sys.argv_command(t.argv), std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true
+    })?
+    Job { kind: t.kind.clone(), child: move child, out: std.bytes.Bytes.new(), err: std.bytes.Bytes.new() }
+}
+
+/// Takes in what has come so far, without waiting. True once the program has closed both streams.
+pub fn Job.pump(mut j: Job) -> bool {
+    let over = false
+    loop {
+        let n: Option<u64> = try j.child.read_stdout_within(mut j.out, 0)
+        let .Some(n) = n else { break }
+        if n == 0 { over = true; break }
+    }
+    loop {
+        let n: Option<u64> = try j.child.read_stderr_within(mut j.err, 0)
+        let .Some(n) = n else { return false }
+        if n == 0 { return over }
+    }
+    over
+}
+
+pub fn Job.so_far(j: Job) -> str { std.text.from_utf8_lossy(j.out) }
+
+pub fn Job.finish(move j: Job) -> Outcome needs { std.sys.Process } {
+    let Job { kind, child, out, err } = move j
+    let ended: Option<std.sys.Exit> = try std.sys.IoChild.close_exit(move child)
+    Outcome { kind: move kind, ok: ended is .Some(.Code { code: 0 }), out: std.text.from_utf8_lossy(out), err: std.text.from_utf8_lossy(err) }
+}
+
+pub fn Job.drop(move j: Job) needs { std.sys.Process } {
+    let Job { child, .. } = move j
+    std.sys.IoChild.abort(move child)
+}
