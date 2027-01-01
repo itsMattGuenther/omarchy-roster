@@ -1,0 +1,71 @@
+namespace omarchy_roster
+
+priv fn cmd(argv: Vec<str>, cwd: str) -> std.sys.Command {
+    let c = std.sys.command(argv[0])
+    for i in 1..argv.len() { std.sys.arg(mut c, argv[i]) }
+    if !cwd.is_empty() { std.sys.in_dir(mut c, cwd) }
+    c
+}
+
+/// Output of a quiet command, or nothing when it is missing or fails.
+pub fn ask(argv: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let c = cmd(argv, "")
+    c.stderr = .Null
+    let out: Option<std.sys.Output> = try std.sys.Process.run_status(c)
+    if out is .Some(o) {
+        if o.status is .Code(0) { return .Some(o.stdout.clone()) }
+    }
+    .None
+}
+
+/// Runs a command in the person's terminal. True when it succeeds.
+pub fn show(argv: Vec<str>, cwd: str) -> bool needs { std.sys.Process } {
+    let opts = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+    let status: Result<std.sys.Exit, std.sys.IoError> = try {
+        let child = std.sys.spawn_io(cmd(argv, cwd), opts)?
+        std.sys.IoChild.wait(move child)?
+    }
+    if status is .Ok(s) { s is .Code(0) } else { false }
+}
+
+/// What a `gum` question answers, or nothing when it is cancelled.
+priv fn gum(argv: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let c = std.sys.command("gum")
+    for a in argv { std.sys.arg(mut c, a) }
+    let opts = std.sys.SpawnOptions { stdin: .Inherit, stdout: .Capture, stderr: .Inherit, own_group: false, reset_sigpipe: true }
+    let out: Option<std.sys.Output> = try {
+        let child = std.sys.spawn_io(c, opts)?
+        std.sys.IoChild.close(move child)?
+    }
+    let .Some(o) = out else { return .None }
+    if o.status is .Code(0) { .Some(o.stdout.clone()) } else { .None }
+}
+
+/// One line typed by the person. An empty line counts as `example`.
+pub fn type_in(title: str, example: str) -> Option<str> needs { std.sys.Process } {
+    let got = gum(["input", "--header", title.clone(), "--placeholder", example.clone()])?
+    let t = got.trim()
+    if t.is_empty() { .Some(example.clone()) } else { .Some(t) }
+}
+
+pub fn pick_one(title: str, labels: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let argv: Vec<str> = ["choose", "--header", title.clone(), "--"]
+    for l in labels { argv.push(l.clone()) }
+    let got = gum(argv)?
+    .Some(got.trim())
+}
+
+/// A tick list. Returns the ticked labels, or nothing when it is cancelled.
+pub fn pick(title: str, labels: Vec<str>, ticked: Vec<str>) -> Option<Vec<str>> needs { std.sys.Process } {
+    let argv: Vec<str> = ["choose", "--no-limit", "--height", "20", "--header", title.clone()]
+    if !ticked.is_empty() {
+        argv.push("--selected")
+        argv.push(std.text.join(ticked, ","))
+    }
+    argv.push("--")
+    for l in labels { argv.push(l.clone()) }
+    let text = gum(argv)?
+    let got: Vec<str> = []
+    for l in text.lines() { if !l.is_empty() { got.push(l.clone()) } }
+    .Some(got)
+}

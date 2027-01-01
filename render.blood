@@ -1,0 +1,110 @@
+namespace omarchy_roster
+
+/// Keeps or drops marked blocks for one computer. A block starts with a comment line
+/// `roster: only desktop,server` (or `roster: not laptop`) and ends with `roster: end`.
+pub fn render_blocks(text: str, computer: str) -> str fails { RosterError } {
+    if !text.contains("roster: ") { return text.clone() }
+    let out: str = ""
+    let inside = false
+    let keep = true
+    for line in text.split("\n") {
+        let mark = marker(line)
+        if mark is .Some(m) {
+            if m == "end" {
+                if !inside { fail err("a 'roster: end' line has no start") }
+                if keep { out.push("$line\n") }
+                inside = false
+                keep = true
+                continue
+            }
+            if inside { fail err("a 'roster:' block starts before the last one ends") }
+            inside = true
+            keep = if m.starts_with("only ") { names(m[5..m.len()]).contains(computer) }
+                else { !names(m[4..m.len()]).contains(computer) }
+            if keep { out.push("$line\n") }
+            continue
+        }
+        if keep { out.push("$line\n") }
+    }
+    if inside { fail err("a 'roster:' block has no 'roster: end' line") }
+    // `split` yields one more piece than there are newlines.
+    if out.ends_with("\n") { out[0..out.len() - 1].clone() } else { out }
+}
+
+priv fn names(list: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in list.split(",") { out.push(n.trim()) }
+    out
+}
+
+priv fn marker(line: str) -> Option<str> {
+    let t = line.trim()
+    for lead in ["--", "#", "//"] {
+        if t.starts_with(lead) {
+            let rest = t[lead.len()..t.len()].clone().trim()
+            if rest.starts_with("roster: ") {
+                let m = rest[8..rest.len()].clone().trim()
+                if m == "end" || m.starts_with("only ") || m.starts_with("not ") { return .Some(m) }
+            }
+        }
+    }
+    .None
+}
+
+/// True for an id that belongs to an added plugin, not to Omarchy itself.
+priv fn is_added_plugin(id: str) -> bool { id.contains(".") && !id.starts_with("omarchy.") }
+
+priv fn missing(id: str, have: Vec<str>) -> bool { is_added_plugin(id) && !have.contains(id) }
+
+/// Drops list entries for plugins this computer does not have.
+priv fn prune(v: std.json.Value, have: Vec<str>, restore: Vec<str>, plugin_list: bool, mut dropped: u64) -> std.json.Value {
+    match v {
+        .List { items } => {
+            let kept: Vec<std.json.Value> = []
+            for i in 0..items.len() {
+                let x = items[i]
+                let id: str = if x.get_view("id") is .Some(i) { i.as_str() ?? "" }
+                    else if plugin_list { x.as_str() ?? "" } else { "" }
+                if missing(id, have) || restore.contains(id) { dropped += 1 }
+                else { kept.push(prune(x, have, restore, false, mut dropped)) }
+            }
+            .List { items: kept.items }
+        }
+        .Object { keys, values } => {
+            let ks: Vec<str> = []
+            let vs: Vec<std.json.Value> = []
+            for i in 0..keys.len() {
+                // Only the built-in widgets a missing copy stood in for come back, and only from the off list.
+                let none: Vec<str> = []
+                ks.push(keys[i].clone())
+                let off = keys[i] == "disabledPlugins"
+                vs.push(prune(values[i], have, if off { restore.clone() } else { none },
+                    off || keys[i] == "cloneSourceRestores", mut dropped))
+            }
+            .Object { keys: ks.items, values: vs.items }
+        }
+        _ => v.clone(),
+    }
+}
+
+/// The bar settings with widgets for missing plugins left out. Returns the text unchanged
+/// when this computer has every plugin it names.
+pub fn render_shell(text: str, have: Vec<str>) -> str fails { RosterError } {
+    let v = std.json.Value.parse(text) catch { _ => fail err("shell.json is not valid JSON") }
+    // A cloned widget turns its Omarchy original off. Without the clone, the original must stay on.
+    let restore: Vec<str> = []
+    if v.get_view("cloneSourceRestores") is .Some(list) {
+        for i in 0..list.len() {
+            let id: str = if list.at_view(i) is .Some(x) { x.as_str() ?? "" } else { "" }
+            if missing(id, have) {
+                let dot = id.find(".") ?? 0
+                restore.push("omarchy.${id[dot + 1..id.len()]}")
+            }
+        }
+    }
+    let dropped: u64 = 0
+    let out = prune(v, have, restore, false, mut dropped)
+    if dropped == 0 { return text.clone() }
+    let pretty = std.json.format_pretty(out.encode()) catch { _ => fail err("shell.json could not be written back") }
+    "$pretty\n"
+}

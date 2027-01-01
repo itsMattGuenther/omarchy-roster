@@ -1,0 +1,42 @@
+namespace omarchy_roster
+
+/// The repo that `init` makes or finds in the person's own GitHub account.
+pub fn data_repo() -> str { "omarchy-roster-data" }
+
+/// The web page for a git address, or nothing when it has no obvious one.
+pub fn web_page(url: str) -> Option<str> {
+    let rest: str = if url.starts_with("https://") { strip_login(url).replace("https://", "") }
+        else if url.starts_with("git@") { url.replace("git@", "").replace(":", "/") }
+        else if url.starts_with("ssh://git@") { url.replace("ssh://git@", "") }
+        else { "" }
+    if rest.is_empty() { return .None }
+    let page: str = if rest.ends_with(".git") { rest[0..rest.len() - 4].clone() } else { rest.clone() }
+    .Some("https://$page")
+}
+
+/// Refuses an address that anyone can open without signing in.
+pub fn refuse_public(url: str) needs { std.sys.Process } fails { RosterError } {
+    let .Some(page) = web_page(url) else { return }
+    let code = ask(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "10", "--", page.clone()]) ?? ""
+    if code.trim() == "200" {
+        fail err("$page is public. Your settings and app list would be visible to everyone. Make it private, then try again")
+    }
+}
+
+/// Finds or creates the private repo with the GitHub command, and returns its address.
+pub fn github_address() -> str needs { std.sys.Process } fails { RosterError } {
+    if ask(["gh", "auth", "status"]).is_none() {
+        fail err("the GitHub command is not signed in. Run: gh auth login")
+    }
+    let repo = data_repo()
+    let seen = ask(["gh", "repo", "view", repo.clone(), "--json", "visibility", "-q", ".visibility"])
+    if seen is .Some(v) {
+        if v.trim() != "PRIVATE" { fail err("your GitHub repo $repo is not private. Make it private, then try again") }
+    } else if !show(["gh", "repo", "create", repo.clone(), "--private"], "") {
+        fail err("GitHub could not create $repo")
+    }
+    let ssh = (ask(["gh", "config", "get", "git_protocol"]) ?? "").trim() == "ssh"
+    let url = ask(["gh", "repo", "view", repo, "--json", "url,sshUrl", "-q", if ssh { ".sshUrl" } else { ".url" }]) ?? ""
+    if url.trim().is_empty() { fail err("could not read the address of your GitHub repo") }
+    url.trim()
+}

@@ -1,0 +1,161 @@
+namespace omarchy_roster
+
+priv fn io_text(e: std.sys.IoError) -> str {
+    let why: str = match e.kind {
+        .NotFound => "not found",
+        .Denied | .NotPermitted => "permission denied",
+        .Exists => "already exists",
+        .TimedOut => "timed out",
+        _ => "could not be read or written",
+    }
+    "${e.path}: $why"
+}
+
+pub fn exists(path: str) -> bool needs { std.sys.Fs } {
+    kind_of(path).is_some()
+}
+
+pub fn kind_of(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    let st: Option<std.sys.Stat> = try std.sys.Fs.lstat(path)
+    if st is .Some(s) { .Some(s.kind) } else { .None }
+}
+
+pub fn read_text(path: str) -> str needs { std.sys.Fs } fails { RosterError } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { path, kind } => fail err(io_text(std.sys.IoError { path: path.clone(), kind }))
+        std.Malformed { .. } => fail err("$path: not a text file")
+    }
+}
+
+pub fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { RosterError } {
+    try { std.sys.Fs.read(path)? } catch { e => fail err(io_text(e)) }
+}
+
+pub fn make_parent(path: str) needs { std.sys.Fs } fails { RosterError } {
+    let dir = std.path.parent(path) ?? "/"
+    try { std.sys.Fs.make_dir_all(dir)? } catch { e => fail err(io_text(e)) }
+}
+
+pub fn write_text(path: str, text: str) needs { std.sys.Fs } fails { RosterError } {
+    make_parent(path)?
+    try { std.sys.Fs.write_atomic(path, std.bytes.of_str(text).view_of())? } catch { e => fail err(io_text(e)) }
+}
+
+pub fn copy_file(from: str, to: str) needs { std.sys.Fs } fails { RosterError } {
+    make_parent(to)?
+    try { let _ = std.sys.Fs.copy_file(from, to)? } catch { e => fail err(io_text(e)) }
+}
+
+pub fn rename(from: str, to: str) needs { std.sys.Fs } fails { RosterError } {
+    make_parent(to)?
+    try { std.sys.Fs.rename(from, to)? } catch { e => fail err(io_text(e)) }
+}
+
+pub fn remove_tree(path: str) needs { std.sys.Fs } fails { RosterError } {
+    if exists(path) {
+        try { std.sys.Fs.remove_tree(path)? } catch { e => fail err(io_text(e)) }
+    }
+}
+
+/// Entries of a folder by name, or nothing when the folder is missing.
+pub fn list(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    let none: Vec<std.sys.DirEntry> = []
+    let out = std.sys.Fs.list(dir) ?? none
+    out.sort_by { (a: std.sys.DirEntry, b: std.sys.DirEntry) -> Ordering => a.name.cmp(b.name) }
+    out
+}
+
+/// Regular files below `dir`, as sorted relative paths. Skips `.git` and links.
+pub fn tree(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let todo: Vec<str> = [""]
+    while !todo.is_empty() {
+        let rel = todo.pop() ?? ""
+        let at: str = if rel.is_empty() { dir.clone() } else { "$dir/$rel" }
+        for e in list(at) {
+            let sub: str = if rel.is_empty() { e.name.clone() } else { "$rel/${e.name}" }
+            match e.kind {
+                .Dir => if e.name != ".git" { todo.push(sub) },
+                .File => out.push(sub),
+                _ => {},
+            }
+        }
+    }
+    out.sort()
+    out
+}
+
+pub fn hash_bytes(b: [u8]) -> str { std.enc.hex_str(std.crypto.sha256(b)) }
+
+pub fn hash_text(s: str) -> str { hash_bytes(std.bytes.of_str(s).view_of()) }
+
+/// One hash over every file name and its contents.
+pub fn hash_tree(dir: str) -> str needs { std.sys.Fs } fails { RosterError } {
+    let all: str = ""
+    for rel in tree(dir) {
+        let b = read_bytes("$dir/$rel")?
+        all.push("$rel\n${hash_bytes(b.view_of())}\n")
+    }
+    hash_text(all)
+}
+
+/// Replaces `to` with a copy of `from`. The old folder is moved to `backup` first.
+pub fn replace_tree(from: str, to: str, backup: str) needs { std.sys.Fs } fails { RosterError } {
+    let fresh: str = "$to.roster-new"
+    remove_tree(fresh)?
+    for rel in tree(from) { copy_file("$from/$rel", "$fresh/$rel")? }
+    let had = exists(to)
+    if had { rename(to, backup)? }
+    try { rename(fresh, to)? } catch {
+        e => {
+            if had { rename(backup, to)? }
+            fail e
+        }
+    }
+}
+
+priv fn any_of(s: str, words: [str]) -> bool {
+    for w in words { if s.contains(w) { return true } }
+    false
+}
+
+/// Why a file looks private, or nothing. Errs on the side of holding a file back.
+pub fn private_reason(rel: str, text: str) -> Option<str> {
+    let low = std.text.ascii_lower_str(rel)
+    let parts = low.split("/")
+    let leaf: str = if parts.is_empty() { low.clone() } else { parts[parts.len() - 1].clone() }
+    if leaf == "key" || leaf.starts_with(".env") || leaf.starts_with("id_") || leaf.ends_with(".key")
+        || leaf.ends_with(".pem") || any_of(leaf, ["token", "secret", "credential", "password"]) {
+        return .Some("the file name looks private")
+    }
+    if any_of(text, ["PRIVATE KEY-----", "github_pat_", "ghp_", "sk-ant-", "sk-proj-", "AKIA", "xoxb-"]) {
+        return .Some("it contains something like a key or token")
+    }
+    for line in text.lines() {
+        let l = std.text.ascii_lower_str(line)
+        if any_of(l, ["api_key", "apikey", "api-key", "password", "secret", "access_token", "auth_token"])
+            && (l.contains("=") || l.contains(":")) && has_long_value(line) {
+            return .Some("a line looks like it holds a password or key")
+        }
+    }
+    .None
+}
+
+/// True when the line has an unbroken run of 16 or more key-like characters with a digit in it.
+priv fn has_long_value(line: str) -> bool {
+    let run: u64 = 0
+    let digit = false
+    for i in 0..line.len() {
+        let b = line.byte(i)
+        let num = b >= '0' && b <= '9'
+        if num || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '-' || b == '_' || b == '+' {
+            run += 1
+            if num { digit = true }
+            if run >= 16 && digit { return true }
+        } else {
+            run = 0
+            digit = false
+        }
+    }
+    false
+}

@@ -1,0 +1,12 @@
+namespace omarchy_roster
+
+test "three-way compare" {
+    let last: Option<Synced> = .Some(Synced { id: "x", shared: "s1", here: "h1" })
+    let none: Option<Synced> = .None
+    assert compare("", "w", "s1", last) == .Missing
+    assert compare("w", "w", "s2", last) == .Same
+    assert compare("h1", "w", "s2", last) == .ChangedShared
+    assert compare("h2", "w", "s1", last) == .ChangedHere
+    assert compare("h2", "w", "s2", last) == .ChangedBoth
+    assert compare("h2", "w", "s2", none) == .Differs
+}

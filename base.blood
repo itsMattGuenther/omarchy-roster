@@ -1,0 +1,115 @@
+namespace omarchy_roster
+
+/// Anything that stops a command or one item, in words for the person at the terminal.
+@derive(Eq, Show)
+pub struct RosterError { pub msg: str }
+
+/// One thing that can be kept in step. `kind` is package, aur, plugin, theme, folder, file or custom.
+/// `name` is a package name, plugin id, theme name, path below the home folder, or custom name.
+@derive(std.Json, Eq)
+pub struct Item {
+    pub kind: str,
+    pub name: str,
+    /// Git address for a plugin or theme; install command for a custom item.
+    pub source: str = "",
+    /// Command that succeeds when a custom item is already installed.
+    pub check: str = "",
+    /// Hash of the shared copy of a folder or file.
+    pub hash: str = "",
+    pub note: str = "",
+}
+
+@derive(std.Json, Eq)
+pub struct Catalog { pub version: u64 = 1, pub items: Vec<Item> }
+
+@derive(std.Json, Eq)
+pub struct Choice { pub id: str, pub want: bool }
+
+@derive(std.Json, Eq)
+pub struct Computer { pub name: str, pub choices: Vec<Choice> }
+
+/// What both sides looked like the last time this computer and the shared copy agreed.
+@derive(std.Json, Eq)
+pub struct Synced { pub id: str, pub shared: str, pub here: str }
+
+@derive(std.Json, Eq)
+pub struct Config { pub name: str, pub store: str }
+
+pub struct Ctx { pub home: str, pub name: str, pub store: str }
+
+pub fn Item.id(it: Item) -> str { "${it.kind}:${it.name}" }
+
+pub fn Item.has_payload(it: Item) -> bool { it.kind == "file" || it.kind == "folder" }
+
+pub fn err(msg: str) -> RosterError { RosterError { msg: msg.clone() } }
+
+pub fn find_item(items: Vec<Item>, id: str) -> Option<u64> {
+    for i in 0..items.len() {
+        if items[i].id() == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn choice_of(c: Computer, id: str) -> Option<bool> {
+    for ch in c.choices {
+        if ch.id == id { return .Some(ch.want) }
+    }
+    .None
+}
+
+pub fn set_choice(mut c: Computer, id: str, want: bool) {
+    for i in 0..c.choices.len() {
+        if c.choices[i].id == id {
+            c.choices[i].want = want
+            return
+        }
+    }
+    c.choices.push(Choice { id: id.clone(), want })
+}
+
+/// A plain name: letters, digits and `@._+-`, not starting with a dot or dash.
+pub fn safe_name(s: str) -> bool {
+    if s.is_empty() || s.starts_with("-") || s.starts_with(".") { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+            || b == '@' || b == '.' || b == '_' || b == '+' || b == '-'
+        if !ok { return false }
+    }
+    true
+}
+
+/// A path that stays below the home folder.
+pub fn safe_rel(s: str) -> bool {
+    if s.is_empty() || s.starts_with("/") || s.contains("\n") || s.contains("\\") { return false }
+    for part in s.split("/") {
+        if part.is_empty() || part == "." || part == ".." || part == ".git" { return false }
+    }
+    true
+}
+
+/// A git address that cannot be read as an option or a transport helper.
+pub fn safe_git_url(s: str) -> bool {
+    if s.contains("::") || s.contains("\n") || s.contains(" ") { return false }
+    s.starts_with("https://") || s.starts_with("ssh://") || s.starts_with("git@")
+}
+
+/// Drops a user name or token from an https address, so it is never shared.
+pub fn strip_login(url: str) -> str {
+    if !url.starts_with("https://") { return url.clone() }
+    let rest: str = url[8..url.len()].clone()
+    let slash = rest.find("/") ?? rest.len()
+    let at = rest.find("@") ?? rest.len()
+    if at < slash { "https://${rest[at + 1..rest.len()]}" } else { url.clone() }
+}
+
+/// The catalog comes from a shared folder, so every entry is checked before use.
+pub fn check_item(it: Item) fails { RosterError } {
+    let ok = match it.kind {
+        "package" | "aur" | "custom" => safe_name(it.name),
+        "plugin" | "theme" => safe_name(it.name) && safe_git_url(it.source),
+        "file" | "folder" => safe_rel(it.name),
+        _ => false,
+    }
+    if !ok { fail err("the shared list has an entry I will not use: ${it.id()}") }
+}

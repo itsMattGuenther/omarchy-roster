@@ -1,0 +1,524 @@
+namespace omarchy_roster
+
+priv fn help() -> str {
+    r#"omarchy-roster: keep Omarchy computers in step, each with its own list
+
+  init                      set up this computer, one question at a time
+  init NAME [ADDRESS]       the same without questions. ADDRESS is a git address, or github
+  connect [ADDRESS]         link a computer that was set up without an address
+  publish [ITEM...]         share what this computer has
+  choose                    tick what this computer should have
+  want ITEM...              mark items to install here
+  skip ITEM...              mark items to ignore here
+  status                    show every shared item and where it stands here
+  apply [ITEM...]           preview, back up, then make the changes
+  custom NAME CHECK INSTALL share an app that has its own install command
+
+  --dry-run   with apply or publish: show the plan only
+  --yes       do not ask before making changes
+  --all       with choose: include items already installed here
+
+ITEM is the id that status prints, such as package:btop or plugin:acme.music.
+Skipping an item never removes it from a computer.
+"#
+}
+
+priv fn out(s: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$s\n") }
+
+priv fn config_path(home: str) -> str { "$home/.config/omarchy-roster/config.json" }
+
+priv fn state_dir(home: str) -> str { "$home/.local/state/omarchy-roster" }
+
+priv fn load_json<T: std.Json>(path: str) -> T needs { std.sys.Fs } fails { RosterError } {
+    let text = read_text(path)?
+    std.json.decode<T>(text) catch { _ => fail err("$path is damaged or from another version") }
+}
+
+priv fn save_json<T: std.Json>(path: str, v: T) needs { std.sys.Fs } fails { RosterError } {
+    let text = std.json.format_pretty(std.json.encode(v)) catch { _ => fail err("$path could not be written") }
+    write_text(path, "$text\n")?
+}
+
+priv fn load_catalog(c: Ctx) -> Catalog needs { std.sys.Fs } fails { RosterError } {
+    let p: str = "${c.store}/catalog.json"
+    if !exists(p) { return Catalog { items: [] } }
+    let cat: Catalog = load_json<Catalog>(p)?
+    if cat.version != 1 { fail err("the shared list needs a newer omarchy-roster") }
+    for it in cat.items { check_item(it)? }
+    cat
+}
+
+priv fn save_catalog(c: Ctx, mut cat: Catalog) needs { std.sys.Fs } fails { RosterError } {
+    cat.items.sort_by { (a: Item, b: Item) -> Ordering => a.id().cmp(b.id()) }
+    save_json("${c.store}/catalog.json", cat)?
+}
+
+priv fn load_computer(c: Ctx) -> Computer needs { std.sys.Fs } fails { RosterError } {
+    let p: str = "${c.store}/computers/${c.name}.json"
+    if exists(p) { load_json<Computer>(p)? } else { Computer { name: c.name.clone(), choices: [] } }
+}
+
+priv fn save_computer(c: Ctx, me: Computer) needs { std.sys.Fs } fails { RosterError } {
+    save_json("${c.store}/computers/${c.name}.json", me)?
+}
+
+priv fn load_synced(c: Ctx) -> Vec<Synced> needs { std.sys.Fs } fails { RosterError } {
+    let p: str = "${state_dir(c.home)}/synced.json"
+    let none: Vec<Synced> = []
+    if exists(p) { load_json<Vec<Synced>>(p)? } else { none }
+}
+
+priv fn save_synced(c: Ctx, all: Vec<Synced>) needs { std.sys.Fs } fails { RosterError } {
+    save_json("${state_dir(c.home)}/synced.json", all)?
+}
+
+priv fn git(c: Ctx, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let argv: Vec<str> = ["git", "-C", c.store.clone()]
+    for a in args { argv.push(a.clone()) }
+    show(argv, "")
+}
+
+priv fn has_remote(c: Ctx) -> bool needs { std.sys.Process } {
+    !(ask(["git", "-C", c.store.clone(), "remote"]) ?? "").trim().is_empty()
+}
+
+priv fn pull(c: Ctx) needs { std.sys.Process } fails { RosterError } {
+    // A new, empty remote has nothing to pull yet.
+    if !has_remote(c) || ask(["git", "-C", c.store.clone(), "rev-parse", "--verify", "-q", "@{u}"]).is_none() { return }
+    if !git(c, ["pull", "--ff-only", "--quiet"]) {
+        fail err("could not fetch the latest shared list. Check the connection, or run git status in ${c.store}")
+    }
+}
+
+priv fn push(c: Ctx, what: str) needs { std.sys.Process, std.sys.Stdio } fails { RosterError } {
+    // Shared folders can hold their own .gitignore, which must not hide files here.
+    if !git(c, ["add", "-A", "-f"]) { fail err("git could not record the change in ${c.store}") }
+    if ask(["git", "-C", c.store.clone(), "diff", "--cached", "--quiet"]).is_none() {
+        if !git(c, ["commit", "--quiet", "-m", "$what from ${c.name}"]) {
+            fail err("git could not save the change in ${c.store}")
+        }
+    }
+    if !has_remote(c) {
+        out("Saved in ${c.store}. It has no git address yet, so other computers cannot see it. To link one: omarchy-roster connect")
+        return
+    }
+    if !git(c, ["push", "--quiet", "-u", "origin", "HEAD"]) {
+        fail err("saved here, but could not send it to the other computers. Run the command again later")
+    }
+}
+
+priv fn label(it: Item, extra: str) -> str {
+    let l = it.id()
+    if !it.note.is_empty() { l.push("  (${it.note})") }
+    if !extra.is_empty() { l.push("  [$extra]") }
+    // gum splits its ticked list on commas.
+    l.replace(",", " ")
+}
+
+/// Turns what the person typed into an address that is safe to share settings through.
+priv fn address(text: str) -> str needs { std.sys.Process } fails { RosterError } {
+    if text == "github" { return github_address()? }
+    if !safe_git_url(text) && !text.starts_with("/") { fail err("that does not look like a git address") }
+    refuse_public(text)?
+    text.clone()
+}
+
+priv fn cmd_init(home: str, args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
+    if exists(config_path(home)) { fail err("this computer is already set up. See ${config_path(home)}") }
+    let store: str = "$home/.local/share/omarchy-roster"
+    if exists(store) { fail err("$store already exists") }
+    let guided = args.is_empty()
+    let name: str = if guided {
+        type_in("Name this computer. Use a different name on each one.", "desktop") ?? { fail err("cancelled") }
+    } else { args[0].clone() }
+    if !safe_name(name) { fail err("use a short name with no spaces, such as desktop or laptop") }
+    let where_to: str = if args.len() > 1 { args[1].clone() } else if guided {
+        let mine: str = "My GitHub account (private repo ${data_repo()})"
+        let other: str = "Another git address"
+        let picked = pick_one("How will your computers share their settings?", [mine.clone(), other.clone(), "Decide later"])
+            ?? { fail err("cancelled") }
+        if picked == mine { "github" }
+        else if picked == other {
+            let typed = type_in("Git address of an empty private repo", "none") ?? { fail err("cancelled") }
+            if typed == "none" { fail err("no address given") }
+            typed
+        }
+        else { "" }
+    } else { "" }
+    if !where_to.is_empty() {
+        let url = address(where_to)?
+        if !show(["git", "clone", "--quiet", "--", url.clone(), store.clone()], "") { fail err("git could not fetch $url") }
+    } else if !show(["git", "init", "--quiet", "-b", "main", "--", store.clone()], "") {
+        fail err("git could not set up $store")
+    }
+    if exists("$store/computers/$name.json") {
+        out("Note: the shared list already has a computer called $name. This computer will use its choices.")
+    }
+    save_json(config_path(home), Config { name: name.clone(), store: store.clone() })?
+    if exists("$store/catalog.json") {
+        out("This computer is $name. Next: omarchy-roster choose")
+    } else {
+        out("This computer is $name. Next: omarchy-roster publish --dry-run, to see what it would share.")
+    }
+}
+
+priv fn cmd_connect(c: Ctx, args: Vec<str>) needs { std.sys.Process, std.sys.Stdio } fails { RosterError } {
+    if has_remote(c) { fail err("already connected. See git remote -v in ${c.store}") }
+    let url = address(if args.is_empty() { "github" } else { args[0].clone() })?
+    if !git(c, ["remote", "add", "origin", url.clone()]) { fail err("git could not add that address") }
+    if !git(c, ["fetch", "--quiet", "origin"]) {
+        let _ = git(c, ["remote", "remove", "origin"])
+        fail err("git could not reach $url")
+    }
+    if !(ask(["git", "-C", c.store.clone(), "branch", "-r"]) ?? "").trim().is_empty() {
+        let _ = git(c, ["remote", "remove", "origin"])
+        fail err("that repo already has a shared list. Connect with an empty one, or set this computer up again with init")
+    }
+    out("Connected to $url.")
+    if ask(["git", "-C", c.store.clone(), "rev-parse", "--verify", "-q", "HEAD"]).is_some() { push(c, "Connect")? }
+}
+
+priv fn store_payload(c: Ctx, it: Item) needs { std.sys.Fs } fails { RosterError } {
+    let from: str = "${c.home}/${it.name}"
+    let to: str = "${c.store}/files/${it.name}"
+    remove_tree(to)?
+    if it.kind == "file" {
+        copy_file(from, to)?
+    } else {
+        for rel in tree(from) { copy_file("$from/$rel", "$to/$rel")? }
+    }
+}
+
+priv fn cmd_publish(c: Ctx, only: Vec<str>, dry: bool, yes: bool)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
+    pull(c)?
+    let cat = load_catalog(c)?
+    let me = load_computer(c)?
+    let synced = load_synced(c)?
+    let extra: Vec<str> = []
+    for it in cat.items { if it.kind == "file" { extra.push(it.name.clone()) } }
+    for id in only {
+        if id.starts_with("file:") {
+            let rel: str = id[5..id.len()].clone()
+            if !safe_rel(rel) { fail err("$rel is not a path below your home folder") }
+            extra.push(rel)
+        }
+    }
+    let omarchy: str = "/usr/share/omarchy"
+    let offers: Vec<Item> = []
+    let labels: Vec<str> = []
+    let ticked: Vec<str> = []
+    for f in scan(c.home, omarchy, extra) {
+        let id = f.item.id()
+        if !only.is_empty() && !only.contains(id) { continue }
+        if !f.hold.is_empty() {
+            out("Held back: $id (${f.hold})")
+            continue
+        }
+        let tick = true
+        let tag: str = "new"
+        if find_item(cat.items, id) is .Some(at) {
+            let old = cat.items[at].clone()
+            if !old.has_payload() || old.hash == f.item.hash { continue }
+            let st = status_of(c, old, synced)?
+            if st is .Same | .Missing | .ChangedShared { continue }
+            if old.kind == "file" && hash_text(rendered(c, old)?) != old.hash {
+                out("Held back: $id (this computer has only part of it. Publish it from a computer that has all of it)")
+                continue
+            }
+            tick = st is .ChangedHere
+            tag = if tick { "edited here" } else if st is .ChangedBoth { "edited here and elsewhere. Publishing replaces the other edit" }
+                else { "differs from the shared copy. Publishing replaces it" }
+        } else {
+            tick = f.item.note != "hardware-specific"
+        }
+        let l = label(f.item, tag)
+        if tick || only.contains(id) { ticked.push(l.clone()) }
+        labels.push(l)
+        offers.push(f.item.clone())
+    }
+    if offers.is_empty() {
+        out("Nothing new to share.")
+        return
+    }
+    if dry {
+        for l in labels { out("${if ticked.contains(l) { "[x]" } else { "[ ]" }} $l") }
+        return
+    }
+    let chosen: Vec<str> = if yes { ticked.clone() } else {
+        pick("Share which items? Space ticks, Enter confirms.", labels, ticked) ?? { fail err("cancelled. Nothing was shared") }
+    }
+    let origin = ask(["git", "-C", c.store.clone(), "remote", "get-url", "origin"]) ?? ""
+    refuse_public(origin.trim())?
+    let n: u64 = 0
+    for i in 0..offers.len() {
+        if !chosen.contains(labels[i]) { continue }
+        let it = offers[i].clone()
+        if it.has_payload() {
+            store_payload(c, it)?
+            note_synced(mut synced, Synced { id: it.id(), shared: it.hash.clone(), here: it.hash.clone() })
+        }
+        set_choice(mut me, it.id(), true)
+        if find_item(cat.items, it.id()) is .Some(at) { cat.items[at] = it } else { cat.items.push(it) }
+        n += 1
+    }
+    save_catalog(c, mut cat)?
+    save_computer(c, me)?
+    save_synced(c, synced)?
+    push(c, "Share $n items")?
+    out("Shared $n items.")
+}
+
+priv fn cmd_mark(c: Ctx, ids: Vec<str>, want: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
+    pull(c)?
+    let cat = load_catalog(c)?
+    let me = load_computer(c)?
+    for id in ids {
+        if find_item(cat.items, id).is_none() { fail err("$id is not on the shared list") }
+        set_choice(mut me, id, want)
+    }
+    save_computer(c, me)?
+    push(c, "Update choices")?
+}
+
+priv fn cmd_choose(c: Ctx, all: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
+    pull(c)?
+    let cat = load_catalog(c)?
+    let me = load_computer(c)?
+    let synced = load_synced(c)?
+    let ids: Vec<str> = []
+    let labels: Vec<str> = []
+    let ticked: Vec<str> = []
+    for it in cat.items {
+        let st = status_of(c, it, synced)?
+        let was = choice_of(me, it.id())
+        // Apps already here need no decision. Settings do, because applying one replaces a file.
+        if !all && !it.has_payload() && st is .Same && was.is_none() { continue }
+        let tag: str = if was.is_none() { "new" } else { "" }
+        let l = label(it, tag)
+        if was ?? false { ticked.push(l.clone()) }
+        ids.push(it.id())
+        labels.push(l)
+    }
+    if ids.is_empty() {
+        out("Nothing to choose yet. Run publish on the computer that has your setup.")
+        return
+    }
+    let got = pick("What should ${c.name} have? Anything left unticked is ignored here.", labels, ticked)
+        ?? { fail err("cancelled. Your choices are unchanged") }
+    for i in 0..ids.len() { set_choice(mut me, ids[i], got.contains(labels[i])) }
+    save_computer(c, me)?
+    push(c, "Update choices")?
+    out("Saved. Next: omarchy-roster apply")
+}
+
+priv fn status_word(s: Status) -> str {
+    match s {
+        .Same => "up to date",
+        .Missing => "not here yet",
+        .ChangedHere => "edited here, not shared",
+        .ChangedShared => "newer copy available",
+        .ChangedBoth => "edited here and elsewhere",
+        .Differs => "differs from the shared copy",
+    }
+}
+
+priv fn cmd_status(c: Ctx) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
+    pull(c)?
+    let me = load_computer(c)?
+    let synced = load_synced(c)?
+    for it in load_catalog(c)?.items {
+        let want = choice_of(me, it.id())
+        let word: str = match want {
+            .Some(true) => status_word(status_of(c, it, synced)?),
+            .Some(false) => "ignored here",
+            .None => "not decided",
+        }
+        out("${it.id()}: $word")
+    }
+}
+
+priv fn backup_dir(home: str) -> str needs { std.sys.Fs } {
+    let n: u64 = 1
+    while exists("${state_dir(home)}/backups/$n") { n += 1 }
+    "${state_dir(home)}/backups/$n"
+}
+
+/// Puts one shared file or folder in place, after moving the old one to `backup`.
+priv fn place(c: Ctx, it: Item, backup: str) -> Synced needs { std.sys.Fs } fails { RosterError } {
+    let from: str = "${c.store}/files/${it.name}"
+    let to: str = "${c.home}/${it.name}"
+    if kind_of(to) is .Some(.Symlink) { fail err("it is a link to another place, so it was left alone") }
+    if it.kind == "folder" {
+        if hash_tree(from)? != it.hash { fail err("the shared copy does not match the list") }
+        replace_tree(from, to, "$backup/${it.name}")?
+        return Synced { id: it.id(), shared: it.hash.clone(), here: it.hash.clone() }
+    }
+    if hash_text(read_text(from)?) != it.hash { fail err("the shared copy does not match the list") }
+    let text = rendered(c, it)?
+    // Copying first keeps the file's permissions. The rename makes the change all at once.
+    let fresh: str = "$to.roster-new"
+    copy_file(from, fresh)?
+    try { std.sys.Fs.write(fresh, std.bytes.of_str(text))? } catch { _ => fail err("could not write $fresh") }
+    if exists(to) { copy_file(to, "$backup/${it.name}")? }
+    rename(fresh, to)?
+    Synced { id: it.id(), shared: it.hash.clone(), here: hash_text(text) }
+}
+
+priv fn cmd_apply(c: Ctx, only: Vec<str>, dry: bool, yes: bool) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
+    pull(c)?
+    let cat = load_catalog(c)?
+    let me = load_computer(c)?
+    let synced = load_synced(c)?
+    for id in only { if find_item(cat.items, id).is_none() { fail err("$id is not on the shared list") } }
+    let todo: Vec<Item> = []
+    let new_plugin = false
+    for it in cat.items {
+        let named = only.contains(it.id())
+        if !(choice_of(me, it.id()) ?? false) || (!only.is_empty() && !named) { continue }
+        let st = status_of(c, it, synced)?
+        let line: str = match st {
+            .Missing => match it.kind {
+                "custom" => "Run      ${it.id()}: ${it.source}",
+                "plugin" | "theme" => "Install  ${it.id()} from ${it.source}",
+                "file" | "folder" => "Add      ${it.id()}",
+                _ => "Install  ${it.id()}",
+            },
+            .ChangedShared | .Differs => "Replace  ${it.id()} (a backup is kept)",
+            .ChangedHere | .ChangedBoth => {
+                if !named {
+                    out("Left     ${it.id()}: ${status_word(st)}. Publish it, or name it in apply to replace it")
+                    continue
+                }
+                "Replace  ${it.id()} (your edits go to the backup)"
+            }
+            .Same => continue,
+        }
+        if it.kind == "plugin" && st is .Missing { new_plugin = true }
+        out(line)
+        todo.push(it.clone())
+    }
+    if todo.is_empty() {
+        out("${c.name} has everything on its list.")
+        return 0
+    }
+    if dry { return 0 }
+    if !yes && !show(["gum", "confirm", "Make these ${todo.len()} changes?"], "") { fail err("cancelled. Nothing was changed") }
+
+    // Omarchy adds a new plugin to the bar by editing shell.json, so the shared bar is put back after.
+    let bar: str = "file:.config/omarchy/shell.json"
+    if new_plugin && find_item(todo, bar).is_none() && (choice_of(me, bar) ?? false) {
+        if find_item(cat.items, bar) is .Some(at) {
+            if status_of(c, cat.items[at], synced)? is .Same { todo.push(cat.items[at].clone()) }
+        }
+    }
+
+    let failed: Vec<str> = []
+    for (kind, tool) in [("package", "omarchy-pkg-add"), ("aur", "omarchy-pkg-aur-add")] {
+        let argv: Vec<str> = [tool.clone()]
+        for it in todo { if it.kind == kind { argv.push(it.name.clone()) } }
+        if argv.len() == 1 || show(argv, "") { continue }
+        // One bad name stops the whole batch, so try each on its own.
+        for it in todo {
+            if it.kind == kind && !show([tool.clone(), it.name.clone()], "") { failed.push("${it.id()}: did not install") }
+        }
+    }
+    for it in todo {
+        let good: bool = match it.kind {
+            "plugin" => show(["omarchy-plugin-add", it.source.clone(), "--enable", "--yes"], ""),
+            "theme" => show(["git", "clone", "--quiet", "--", it.source.clone(), "${c.home}/.config/omarchy/themes/${it.name}"], ""),
+            "custom" => show(["bash", "-c", it.source.clone()], c.home),
+            _ => true,
+        }
+        if !good { failed.push("${it.id()}: did not install") }
+    }
+    let backup = backup_dir(c.home)
+    // Folders go first: the bar settings depend on which plugins are in place.
+    for kind in ["folder", "file"] {
+        for it in todo {
+            if it.kind != kind { continue }
+            let r: Result<Synced, RosterError> = try place(c, it, backup)
+            match move r {
+                .Ok(s) => note_synced(mut synced, move s),
+                .Err(e) => failed.push("${it.id()}: ${e.msg}"),
+            }
+        }
+    }
+    save_synced(c, synced)?
+    if exists(backup) { out("Replaced files were saved in $backup") }
+    if failed.is_empty() {
+        out("Done. Run 'omarchy restart shell' if the bar looks out of date.")
+        return 0
+    }
+    out("Some items failed:")
+    for f in failed { out("  $f") }
+    1
+}
+
+priv fn cmd_custom(c: Ctx, a: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
+    if a.len() != 3 || !safe_name(a[0]) { fail err("use: omarchy-roster custom NAME 'CHECK COMMAND' 'INSTALL COMMAND'") }
+    if private_reason("custom", a[1]).is_some() || private_reason("custom", a[2]).is_some() {
+        fail err("that command looks like it holds a password or key")
+    }
+    pull(c)?
+    let cat = load_catalog(c)?
+    let it = Item { kind: "custom", name: a[0].clone(), check: a[1].clone(), source: a[2].clone() }
+    if find_item(cat.items, it.id()) is .Some(at) { cat.items[at] = it } else { cat.items.push(it) }
+    save_catalog(c, mut cat)?
+    push(c, "Share custom:${a[0]}")?
+    out("Shared custom:${a[0]}. Use choose or want on each computer that should have it.")
+}
+
+priv fn dispatch(args: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } fails { RosterError } {
+    let verb: str = if args.is_empty() { "help" } else { args[0].clone() }
+    let rest: Vec<str> = []
+    let dry = false
+    let yes = false
+    let all = false
+    for i in 1..std.num.max(args.len(), 1) {
+        // A custom command may hold any text, flags included.
+        if verb == "custom" { rest.push(args[i].clone()) }
+        else if args[i] == "--dry-run" { dry = true }
+        else if args[i] == "--yes" { yes = true }
+        else if args[i] == "--all" { all = true }
+        else if args[i].starts_with("-") { fail err("unknown option ${args[i]}") }
+        else { rest.push(args[i].clone()) }
+    }
+    if verb == "help" || verb == "--help" || verb == "-h" {
+        out(help())
+        return 0
+    }
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.is_empty() { fail err("HOME is not set") }
+    if verb == "init" {
+        cmd_init(home, rest)?
+        return 0
+    }
+    if !exists(config_path(home)) { fail err("run this first: omarchy-roster init") }
+    let cfg: Config = load_json<Config>(config_path(home))?
+    if !safe_name(cfg.name) { fail err("the computer name in ${config_path(home)} is not usable") }
+    let c = Ctx { home: home.clone(), name: cfg.name.clone(), store: cfg.store.clone() }
+    match verb {
+        "publish" => cmd_publish(c, rest, dry, yes)?,
+        "connect" => cmd_connect(c, rest)?,
+        "choose" => cmd_choose(c, all)?,
+        "want" => cmd_mark(c, rest, true)?,
+        "skip" => cmd_mark(c, rest, false)?,
+        "status" => cmd_status(c)?,
+        "apply" => return cmd_apply(c, rest, dry, yes)?,
+        "custom" => cmd_custom(c, rest)?,
+        _ => fail err("unknown command $verb. Try: omarchy-roster help"),
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        dispatch(std.os.args()) catch { e => {
+            std.sys.Stdio.eprintln("omarchy-roster: ${e.msg}")
+            1
+        } }
+    }
+}

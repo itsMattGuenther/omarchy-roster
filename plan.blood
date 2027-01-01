@@ -1,0 +1,74 @@
+namespace omarchy_roster
+
+@derive(Eq, Show, Copy)
+pub enum Status {
+    /// Nothing to do.
+    Same,
+    /// Not on this computer.
+    Missing,
+    /// Edited here since the last sync.
+    ChangedHere,
+    /// Edited in the shared copy since the last sync.
+    ChangedShared,
+    /// Edited in both places.
+    ChangedBoth,
+    /// Differs, and this computer has never synced it.
+    Differs,
+}
+
+/// Compares hashes. `here` is this computer's copy, `want` is the shared copy as it should look here.
+pub fn compare(here: str, want: str, shared: str, last: Option<Synced>) -> Status {
+    if here.is_empty() { return .Missing }
+    if here == want { return .Same }
+    let .Some(l) = last else { return .Differs }
+    let mine = l.here != here
+    let theirs = l.shared != shared
+    if mine && theirs { .ChangedBoth } else if mine { .ChangedHere } else { .ChangedShared }
+}
+
+pub fn last_synced(all: Vec<Synced>, id: str) -> Option<Synced> {
+    for s in all { if s.id == id { return .Some(s.clone()) } }
+    .None
+}
+
+pub fn note_synced(mut all: Vec<Synced>, move s: Synced) {
+    for i in 0..all.len() {
+        if all[i].id == s.id {
+            all[i] = move s
+            return
+        }
+    }
+    all.push(move s)
+}
+
+/// Ids of the added plugins this computer has.
+pub fn plugins_here(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for e in list("$home/.config/omarchy/plugins") {
+        if exists("$home/.config/omarchy/plugins/${e.name}/manifest.json") { out.push(e.name.clone()) }
+    }
+    out
+}
+
+/// The shared copy of a file as it should look on this computer.
+pub fn rendered(c: Ctx, it: Item) -> str needs { std.sys.Fs } fails { RosterError } {
+    let text = render_blocks(read_text("${c.store}/files/${it.name}")?, c.name)?
+    if it.name == ".config/omarchy/shell.json" { render_shell(text, plugins_here(c.home))? } else { text }
+}
+
+pub fn status_of(c: Ctx, it: Item, synced: Vec<Synced>) -> Status
+    needs { std.sys.Fs, std.sys.Process } fails { RosterError } {
+    let there: bool = match it.kind {
+        "package" | "aur" => ask(["pacman", "-Q", "--", it.name.clone()]).is_some(),
+        "plugin" => exists("${c.home}/.config/omarchy/plugins/${it.name}"),
+        "theme" => exists("${c.home}/.config/omarchy/themes/${it.name}"),
+        "custom" => !it.check.is_empty() && ask(["bash", "-c", it.check.clone()]).is_some(),
+        _ => exists("${c.home}/${it.name}"),
+    }
+    if !there { return .Missing }
+    if !it.has_payload() { return .Same }
+    let at: str = "${c.home}/${it.name}"
+    let here = if it.kind == "file" { hash_text(read_text(at)?) } else { hash_tree(at)? }
+    let want = if it.kind == "file" { hash_text(rendered(c, it)?) } else { it.hash.clone() }
+    compare(here, want, it.hash, last_synced(synced, it.id()))
+}

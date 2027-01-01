@@ -1,0 +1,49 @@
+namespace omarchy_roster
+
+test "blocks are kept only on the named computers" {
+    let t = "a\n-- roster: only desktop, server\nb\n-- roster: end\nc\n"
+    assert render_blocks(t, "desktop")? == t
+    assert render_blocks(t, "laptop")? == "a\nc\n"
+    let n = "# roster: not laptop\nb\n# roster: end"
+    assert render_blocks(n, "desktop")? == n
+    assert render_blocks(n, "laptop")? == ""
+    assert render_blocks("plain\n\n", "x")? == "plain\n\n"
+}
+
+test "a block with no end is refused, not cut short" {
+    assert (try render_blocks("-- roster: only desktop\nb\n", "laptop")).is_err()
+    assert (try render_blocks("-- roster: end\n", "laptop")).is_err()
+}
+
+test "bar settings lose only what this computer lacks" {
+    let t = r#"{"bar":{"left":[{"id":"omarchy.menu"},{"id":"acme.music"},{"id":"acme.mixer"}],"pinned":["steam","tray.app"]},"cloneSourceRestores":["me.weather"],"disabledPlugins":["omarchy.idle","omarchy.weather"],"n":1}"#
+    let have: Vec<str> = ["acme.music", "acme.mixer", "me.weather"]
+    assert render_shell(t, have)? == t
+    let some: Vec<str> = ["acme.music"]
+    let got = std.json.Value.parse(render_shell(t, some)?)?
+    let want = std.json.Value.parse(r#"{"bar":{"left":[{"id":"omarchy.menu"},{"id":"acme.music"}],"pinned":["steam","tray.app"]},"cloneSourceRestores":[],"disabledPlugins":["omarchy.idle"],"n":1}"#)?
+    assert got == want
+}
+
+test "private files are held back" {
+    assert private_reason(".config/omarchy/agent-local/key", "x").is_some()
+    assert private_reason("a/b.conf", "token ghp_abc").is_some()
+    assert private_reason("a/b.conf", "api_key = \"abcd1234abcd1234abcd\"").is_some()
+    assert private_reason(".config/hypr/bindings.lua", "o.bind(\"SUPER + K\", \"Password manager\", \"1password\")").is_none()
+}
+
+test "names and addresses from the shared list are checked" {
+    assert safe_rel(".config/hypr/input.lua")
+    assert !safe_rel("../x") && !safe_rel("/etc/x") && !safe_rel("a//b") && !safe_rel("a/.git/hooks")
+    assert safe_name("gtk+3") && !safe_name("--noconfirm") && !safe_name("a;b")
+    assert safe_git_url("https://github.com/a/b.git") && !safe_git_url("ext::sh -c x") && !safe_git_url("-x")
+    assert strip_login("https://me:tok@github.com/a/b") == "https://github.com/a/b"
+    assert strip_login("https://github.com/a/b@c") == "https://github.com/a/b@c"
+}
+
+test "git addresses map to their web page" {
+    assert web_page("git@github.com:a/b.git") == .Some("https://github.com/a/b")
+    assert web_page("https://me:tok@github.com/a/b") == .Some("https://github.com/a/b")
+    assert web_page("ssh://git@github.com/a/b.git") == .Some("https://github.com/a/b")
+    assert web_page("/srv/x.git").is_none()
+}
