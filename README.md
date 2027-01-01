@@ -6,7 +6,7 @@ It is an app with its own window, and a terminal command that does the same thin
 
 It needs Omarchy 4, which comes with the tools it uses.
 
-> **Early version.** It changes settings and installs apps. It asks first and keeps backups, but look at `--dry-run` before you trust it.
+> **Still in development.** It has been tested on simulated computers and runs on one real one. Setting up a real second computer with it has not been tried yet. It changes settings and installs apps. It asks first and keeps backups, but look at `--dry-run` before you trust it.
 
 ## Install
 
