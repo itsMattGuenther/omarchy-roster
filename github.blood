@@ -7,24 +7,59 @@ pub fn data_repo() -> str { "omarchy-roster-data" }
 pub fn web_page(url: str) -> Option<str> {
     let rest: str = if url.starts_with("https://") { strip_login(url).replace("https://", "") }
         else if url.starts_with("git@") { url.replace("git@", "").replace(":", "/") }
-        else if url.starts_with("ssh://git@") { url.replace("ssh://git@", "") }
+        else if url.starts_with("ssh://") { after_login(url[6..url.len()].clone()) }
         else { "" }
     if rest.is_empty() { return .None }
     let page: str = if rest.ends_with(".git") { rest[0..rest.len() - 4].clone() } else { rest.clone() }
     .Some("https://$page")
 }
 
-/// Refuses an address that anyone can open without signing in.
+/// `git@host:2222/me/x` as `host/me/x`. The port is for ssh, not for the web page.
+priv fn after_login(rest: str) -> str {
+    let slash = rest.find("/") ?? rest.len()
+    let host: str = rest[0..slash].clone()
+    if host.contains("@") { host = host[(host.find("@") ?? 0) + 1..host.len()].clone() }
+    host = host[0..host.find(":") ?? host.len()].clone()
+    "$host${rest[slash..rest.len()]}"
+}
+
+/// What people paste or type, as a git address: `me/setup` and a copied web address both work.
+pub fn full_address(text: str) -> str {
+    let t: str = text.trim()
+    while t.ends_with("/") { t = t[0..t.len() - 1].clone() }
+    if t.starts_with("http://github.com/") { return "https://${t[7..t.len()]}" }
+    if t.starts_with("www.github.com/") { return "https://${t[4..t.len()]}" }
+    if t.starts_with("github.com/") { return "https://$t" }
+    let slashes: u64 = 0
+    for i in 0..t.len() { if t.byte(i) == '/' { slashes += 1 } }
+    if slashes == 1 && !t.starts_with("/") && !t.contains(":") && !t.contains("@") && !t.contains(" ") && !t.starts_with(".") && !t.starts_with("~") {
+        return "https://github.com/$t"
+    }
+    t
+}
+
+/// Two addresses that lead to the same repo.
+pub fn same_repo(a: str, b: str) -> bool {
+    let x = web_page(a) ?? a.clone()
+    let y = web_page(b) ?? b.clone()
+    std.text.ascii_lower_str(x) == std.text.ascii_lower_str(y)
+}
+
+/// Refuses a repo that anyone can read. It asks the way a stranger would: no sign-in, no saved passwords, none of this person's git settings.
 pub fn refuse_public(url: str) needs { std.sys.Process } fails { RosterError } {
     let .Some(page) = web_page(url) else { return }
-    let code = ask(["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "10", "--", page.clone()]) ?? ""
-    if code.trim() == "200" {
+    let open = ask(["timeout", "20", "env", "HOME=/nonexistent", "XDG_CONFIG_HOME=/nonexistent", "GIT_CONFIG_GLOBAL=/dev/null",
+        "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true", "git", "ls-remote", "--", page.clone()])
+    if open.is_some() {
         fail err("$page is public. Your settings and app list would be visible to everyone. Make it private, then try again")
     }
 }
 
 /// Finds or creates the private repo with the GitHub command, and returns its address.
 pub fn github_address() -> str needs { std.sys.Process } fails { RosterError } {
+    if ask(["gh", "--version"]).is_none() {
+        fail err("the GitHub command is not installed. Run: omarchy-pkg-add github-cli && gh auth login")
+    }
     if ask(["gh", "auth", "status"]).is_none() {
         fail err("the GitHub command is not signed in. Run: gh auth login")
     }

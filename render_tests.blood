@@ -59,4 +59,14 @@ test "git addresses map to their web page" {
     assert web_page("https://me:tok@github.com/a/b") == .Some("https://github.com/a/b")
     assert web_page("ssh://git@github.com/a/b.git") == .Some("https://github.com/a/b")
     assert web_page("/srv/x.git").is_none()
+    assert web_page("ssh://git@git.example.com:2222/a/b.git") == .Some("https://git.example.com/a/b")
+}
+
+test "people can type a GitHub repo in several ways" {
+    for t in ["me/setup", "github.com/me/setup", "http://github.com/me/setup/", " https://github.com/me/setup "] {
+        assert full_address(t) == "https://github.com/me/setup"
+    }
+    for t in ["git@example.com:me/setup.git", "/srv/x.git", "not an address", "../up"] { assert full_address(t) == t }
+    assert same_repo("git@github.com:me/setup.git", "https://github.com/Me/setup")
+    assert !same_repo("/srv/a", "/srv/b")
 }

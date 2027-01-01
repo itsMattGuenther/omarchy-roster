@@ -1,7 +1,7 @@
 /// Running one program at a time without stopping the window.
 namespace roster_app
 
-pub enum JobKind { Status, Offers, Save, Publish, Apply, UndoPlan, Undo, Init, Terminal }
+pub enum JobKind { Status, Offers, Save, Publish, Apply, UndoPlan, Undo, Init, MovePlan, Move, Terminal }
 
 /// A program waiting for its turn.
 pub struct Task { pub kind: JobKind, pub argv: Vec<str> }

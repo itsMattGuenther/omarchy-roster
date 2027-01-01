@@ -6,7 +6,7 @@ fn item(id: str, want: bool, decided: bool, here: bool, todo: str) -> Row {
 }
 
 fn sample() -> Report {
-    Report { version: "0.3.0", computer: "laptop", fresh: true, place: "GitHub", computers: [], items: [
+    Report { version: "0.3.0", computer: "laptop", fresh: true, place: "GitHub", address: "", page: "", moved: "", computers: [], items: [
         item("file:.config/hypr/input.lua", true, true, false, "apply"),
         item("folder:.config/omarchy/plugins/me.weather", true, true, false, "publish"),
         item("package:new", false, false, false, ""),
@@ -45,7 +45,7 @@ test "saving records only what was changed" {
 }
 
 test "complaints and shell words" {
-    assert complaint("x\nomarchy-roster: could not reach it\n") == "Could not reach it"
+    assert complaint("x\nomarchy-roster: could not reach it\n") == "Could not reach it."
     assert quoted("a'b c") == "'a'\\''b c'"
 }
 

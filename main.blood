@@ -4,8 +4,9 @@ priv fn help() -> str {
     r#"omarchy-roster: keep Omarchy computers in step, each with its own list
 
   init                      set up this computer, one question at a time
-  init NAME [ADDRESS]       the same without questions. ADDRESS is a git address, or github
-  connect [ADDRESS]         link a computer that was set up without an address
+  init NAME [ADDRESS]       the same without questions. ADDRESS is github, me/my-setup for a
+                            GitHub repo, or another git address
+  move [ADDRESS]            keep the shared list in another repo, and use it from there
   publish [ITEM...]         share what this computer has
   choose                    tick what this computer should have
   want ITEM...              mark items to install here
@@ -16,7 +17,7 @@ priv fn help() -> str {
   version                   show the version
   custom NAME CHECK INSTALL share an app that has its own install command
 
-  --dry-run   with apply, publish or undo: show the plan only
+  --dry-run   with apply, publish, move or undo: show the plan only
   --yes       do not ask before making changes
   --json      with status or publish --dry-run: print it for other programs, such as the app
   --all       with publish: include system packages. With choose: include items already here
@@ -87,7 +88,25 @@ priv fn has_remote(c: Ctx) -> bool needs { std.sys.Process } {
     !(ask(["git", "-C", c.store.clone(), "remote"]) ?? "").trim().is_empty()
 }
 
-priv fn pull(c: Ctx) needs { std.sys.Process } fails { RosterError } {
+priv fn origin_of(c: Ctx) -> str needs { std.sys.Process } {
+    (ask(["git", "-C", c.store.clone(), "config", "--get", "remote.origin.url"]) ?? "").trim()
+}
+
+/// The address the list moved to, when another computer moved it.
+priv fn moved_to(store: str) -> str needs { std.sys.Fs } {
+    let p: str = "$store/moved.json"
+    if !exists(p) { return "" }
+    let m: Moved = load_json<Moved>(p) catch { _ => return "" }
+    m.to.clone()
+}
+
+priv fn pull(c: Ctx) needs { std.sys.Fs, std.sys.Process } fails { RosterError } {
+    fetch_list(c)?
+    let to = moved_to(c.store)
+    if !to.is_empty() { fail err("the shared list moved to $to. To follow it, run: omarchy-roster move $to") }
+}
+
+priv fn fetch_list(c: Ctx) needs { std.sys.Process } fails { RosterError } {
     // A new, empty remote has nothing to pull yet.
     if !has_remote(c) || ask(["git", "-C", c.store.clone(), "rev-parse", "--verify", "-q", "@{u}"]).is_none() { return }
     if !git(c, ["pull", "--ff-only", "--quiet"]) {
@@ -104,11 +123,11 @@ priv fn push(c: Ctx, what: str) needs { std.sys.Process, std.sys.Stdio } fails {
         }
     }
     if !has_remote(c) {
-        out("Saved in ${c.store}. It has no git address yet, so other computers cannot see it. To link one: omarchy-roster connect")
+        out("Saved in ${c.store}. It has no git address yet, so other computers cannot see it. To add one: omarchy-roster move")
         return
     }
     if !git(c, ["push", "--quiet", "-u", "origin", "HEAD"]) {
-        fail err("saved here, but could not send it to the other computers. Run the command again later")
+        fail err("saved here, but could not send it. Check the connection, and that you are allowed to write to ${origin_of(c)}. Then try again")
     }
 }
 
@@ -122,13 +141,54 @@ priv fn label(it: Item, extra: str) -> str {
 
 /// Turns what the person typed into an address that is safe to share settings through.
 priv fn address(text: str) -> str needs { std.sys.Process } fails { RosterError } {
-    if text == "github" { return github_address()? }
-    if !safe_git_url(text) && !text.starts_with("/") { fail err("that does not look like a git address") }
-    refuse_public(text)?
-    text.clone()
+    if text.trim() == "github" { return github_address()? }
+    let url = full_address(text)
+    if !safe_git_url(url) && !url.starts_with("/") {
+        fail err("that does not look like a git address. Use me/my-setup for GitHub, or an address that starts with https:// or git@")
+    }
+    refuse_public(url)?
+    url
 }
 
-priv fn cmd_init(home: str, args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
+/// What a repo holds.
+@derive(Eq, Copy)
+priv enum Holds { Nothing, List, Other }
+
+/// A repo made on a website often starts with a readme and a license. Those do not count.
+priv fn holds(store: str) -> Holds needs { std.sys.Fs, std.sys.Process } {
+    if exists("$store/catalog.json") || exists("$store/computers") { return .List }
+    for e in list(store) {
+        let n = std.text.ascii_lower_str(e.name)
+        if n == ".git" || n == ".gitignore" || n == ".gitattributes" || n.starts_with("readme") || n.starts_with("license") { continue }
+        return .Other
+    }
+    .Nothing
+}
+
+/// Downloads a shared list. Git signs in to GitHub through gh in this folder only, so no global setting changes.
+priv fn clone_list(url: str, to: str, name: str) needs { std.sys.Process } fails { RosterError } {
+    let argv: Vec<str> = ["git", "clone", "--quiet"]
+    if url.starts_with("https://github.com/") { argv.push("-c"); argv.push("credential.https://github.com.helper=!gh auth git-credential") }
+    argv.push("--")
+    argv.push(url.clone())
+    argv.push(to.clone())
+    if !show(argv, "") {
+        fail err(if url.starts_with("https://github.com/") {
+            "could not open $url. Check the address, and that this computer is signed in to GitHub"
+        } else { "could not open $url. Check the address, and that this computer is allowed to read it" })
+    }
+    sign_as(to, name)
+}
+
+/// Git refuses to save without a name. Someone who never set one still gets a working list.
+priv fn sign_as(store: str, name: str) needs { std.sys.Process } {
+    if ask(["git", "-C", store.clone(), "config", "user.email"]).is_none() {
+        let _ = ask(["git", "-C", store.clone(), "config", "user.name", name.clone()])
+        let _ = ask(["git", "-C", store.clone(), "config", "user.email", "$name@omarchy-roster.invalid"])
+    }
+}
+
+priv fn cmd_init(home: str, args: Vec<str>, yes: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
     if exists(config_path(home)) { fail err("this computer is already set up. See ${config_path(home)}") }
     let store: str = "$home/.local/share/omarchy-roster"
     if exists(store) { fail err("$store already exists") }
@@ -152,12 +212,19 @@ priv fn cmd_init(home: str, args: Vec<str>) needs { std.sys.Fs, std.sys.Process,
     } else { "" }
     if !where_to.is_empty() {
         let url = address(where_to)?
-        if !show(["git", "clone", "--quiet", "--", url.clone(), store.clone()], "") { fail err("git could not fetch $url") }
-    } else if !show(["git", "init", "--quiet", "-b", "main", "--", store.clone()], "") {
-        fail err("git could not set up $store")
-    }
-    if exists("$store/computers/$name.json") {
-        out("Note: the shared list already has a computer called $name. This computer will use its choices.")
+        clone_list(url, store, name) catch { e => { remove_tree(store)?; fail err(e.msg.clone()) } }
+        let to = moved_to(store)
+        let what = holds(store)
+        let taken = exists("$store/computers/$name.json")
+        if !to.is_empty() || what == .Other || (taken && !yes && !(guided && show(["gum", "confirm", "The shared list already has a computer called $name. Is that this computer, set up again?"], ""))) {
+            remove_tree(store)?
+            if !to.is_empty() { fail err("that list moved to $to. Use that address") }
+            if what == .Other { fail err("that repo has other files in it. Use an empty private repo, so your settings do not mix with them") }
+            fail err("the shared list already has a computer called $name. Use another name. If this is that computer set up again, add --yes")
+        }
+    } else {
+        if !show(["git", "init", "--quiet", "-b", "main", "--", store.clone()], "") { fail err("git could not set up $store") }
+        sign_as(store, name)
     }
     save_json(config_path(home), Config { name: name.clone(), store: store.clone() })?
     if exists("$store/catalog.json") {
@@ -167,20 +234,116 @@ priv fn cmd_init(home: str, args: Vec<str>) needs { std.sys.Fs, std.sys.Process,
     }
 }
 
-priv fn cmd_connect(c: Ctx, args: Vec<str>) needs { std.sys.Process, std.sys.Stdio } fails { RosterError } {
-    if has_remote(c) { fail err("already connected. See git remote -v in ${c.store}") }
+/// Points this computer at another repo. What is in either repo is never deleted.
+priv fn cmd_move(c: Ctx, args: Vec<str>, dry: bool, yes: bool)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
     let url = address(if args.is_empty() { "github" } else { args[0].clone() })?
-    if !git(c, ["remote", "add", "origin", url.clone()]) { fail err("git could not add that address") }
-    if !git(c, ["fetch", "--quiet", "origin"]) {
-        let _ = git(c, ["remote", "remove", "origin"])
-        fail err("git could not reach $url")
+    let from = origin_of(c)
+    if !from.is_empty() && same_repo(from, url) { fail err("this computer already uses that repo") }
+    if !from.is_empty() { fetch_list(c)? }
+    let fresh: str = "${c.store}.new"
+    remove_tree(fresh)?
+    let done: Result<(), RosterError> = try {
+        clone_list(url, fresh, c.name)?
+        move_to(c, from, url, fresh, dry, yes)?
     }
-    if !(ask(["git", "-C", c.store.clone(), "branch", "-r"]) ?? "").trim().is_empty() {
-        let _ = git(c, ["remote", "remove", "origin"])
-        fail err("that repo already has a shared list. Connect with an empty one, or set this computer up again with init")
+    remove_tree(fresh)?
+    if done is .Err(e) { fail err(e.msg.clone()) }
+}
+
+priv fn rev(store: str, what: str) -> str needs { std.sys.Process } {
+    (ask(["git", "-C", store.clone(), "rev-parse", "--verify", "-q", what.clone()]) ?? "").trim()
+}
+
+priv fn inside(c: Ctx, old: str, new: str) -> bool needs { std.sys.Process } {
+    ask(["git", "-C", c.store.clone(), "merge-base", "--is-ancestor", old.clone(), new.clone()]).is_some()
+}
+
+priv fn sure(plan: str, dry: bool, yes: bool) -> bool needs { std.sys.Process, std.sys.Stdio } fails { RosterError } {
+    out(plan)
+    if dry { return false }
+    if !yes && !show(["gum", "confirm", "Go ahead?"], "") { fail err("cancelled. Nothing was changed") }
+    true
+}
+
+priv fn move_to(c: Ctx, from: str, url: str, fresh: str, dry: bool, yes: bool)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
+    let shown = strip_login(url)
+    let what = holds(fresh)
+    let elsewhere = moved_to(fresh)
+    if what == .Other { fail err("that repo has other files in it. Use an empty private repo. Nothing was changed") }
+    let mine = rev(c.store, "HEAD")
+    let theirs = rev(fresh, "HEAD")
+    if !theirs.is_empty() && !git(c, ["fetch", "--quiet", "--", fresh.clone(), "HEAD"]) { fail err("git could not compare the two lists. Nothing was changed") }
+    let related = !theirs.is_empty() && !mine.is_empty() && ask(["git", "-C", c.store.clone(), "merge-base", mine.clone(), theirs.clone()]).is_some()
+    if !elsewhere.is_empty() && !related { fail err("that list moved to $elsewhere. Use that address. Nothing was changed") }
+    // The last commit of a list that moved is only the note that says so.
+    let base: str = if moved_to(c.store).is_empty() { mine.clone() } else { rev(c.store, "HEAD~1") }
+
+    if what == .List && elsewhere.is_empty() && !base.is_empty() && inside(c, base, theirs) {
+        if !sure("Your list is already at $shown. This computer will use it from there.", dry, yes)? { return }
+        remove_tree(swap_in(c, fresh)?)?
+        out("Done. This computer now uses $shown.")
+        return
     }
-    out("Connected to $url.")
-    if ask(["git", "-C", c.store.clone(), "rev-parse", "--verify", "-q", "HEAD"]).is_some() { push(c, "Connect")? }
+    if what == .List && !related {
+        if exists("$fresh/computers/${c.name}.json") {
+            fail err("$shown has a different list, and it already has a computer called ${c.name}. Nothing was changed")
+        }
+        let n = load_json<Catalog>("$fresh/catalog.json") catch { _ => Catalog { items: [] } }
+        if !sure("$shown has a different list, with ${n.items.len()} items. This computer will leave its list and use that one.\nYour apps and settings stay as they are. The old list is not deleted.", dry, yes)? { return }
+        let kept = swap_in(c, fresh)?
+        // What was in step with the old list says nothing about this one.
+        let synced: str = "${state_dir(c.home)}/synced.json"
+        if exists(synced) { rename(synced, "$kept/synced.json")? }
+        out("Done. This computer now uses $shown.\nA copy of the old list is in $kept")
+        return
+    }
+    if !moved_to(c.store).is_empty() { fail err("your list moved to ${moved_to(c.store)}. Use that address first. Nothing was changed") }
+    if what == .List && elsewhere.is_empty() && !inside(c, theirs, mine) {
+        fail err("$shown has another version of this list, with changes that are not here. Nothing was changed")
+    }
+
+    let count = load_catalog(c)?.items.len()
+    let plan: str = if from.is_empty() { "Your list, with $count items, will be sent to $shown." }
+        else { "Your list, with $count items, will be copied to $shown, and this computer will use it from there.\nThe old repo is not deleted. It gets a note, so your other computers can follow." }
+    if !sure(plan, dry, yes)? { return }
+    let old_branch = (ask(["git", "-C", c.store.clone(), "symbolic-ref", "--short", "HEAD"]) ?? "main").trim()
+    let branch = (ask(["git", "-C", fresh.clone(), "symbolic-ref", "--short", "HEAD"]) ?? old_branch.clone()).trim()
+    if !mine.is_empty() {
+        // Keeps what the new repo already had in its history, and uses this list's files.
+        if !theirs.is_empty() && !inside(c, theirs, mine)
+            && !git(c, ["merge", "--quiet", "-s", "ours", "--allow-unrelated-histories", "-m", "Move from ${c.name}", theirs.clone()]) {
+            fail err("git could not join the new repo. Nothing was changed")
+        }
+        if git(c, ["push", "--quiet", "--", fresh.clone(), "HEAD:refs/heads/roster-move"]) {
+            let _ = ask(["git", "-C", fresh.clone(), "checkout", "--quiet", "-B", branch.clone(), "roster-move"])
+            let _ = ask(["git", "-C", fresh.clone(), "branch", "--quiet", "-D", "roster-move"])
+        }
+        let sent = rev(c.store, "HEAD") == rev(fresh, "HEAD") && show(["git", "-C", fresh.clone(), "push", "--quiet", "-u", "origin", "HEAD"], "")
+        if !git(c, ["reset", "--quiet", "--hard", mine.clone()]) || !sent {
+            fail err("could not send the list to $shown. Check that you are allowed to write to it. This computer still uses the old repo")
+        }
+        // Only now, with the new copy in place, does the old one get its note.
+        if !from.is_empty() {
+            save_json("${c.store}/moved.json", Moved { to: shown.clone() })?
+            let noted = git(c, ["add", "moved.json"]) && git(c, ["commit", "--quiet", "-m", "Moved to $shown"])
+                && git(c, ["push", "--quiet", "origin", "HEAD"])
+            if !noted { out("The old repo could not get its note. On your other computers, run: omarchy-roster move $shown") }
+        }
+    }
+    remove_tree(swap_in(c, fresh)?)?
+    out(if from.is_empty() { "Done. Your list is at $shown." } else { "Done. This computer now uses $shown." })
+}
+
+/// Puts a new copy of the list in place and keeps the old one beside it. Returns where the old one is.
+priv fn swap_in(c: Ctx, fresh: str) -> str needs { std.sys.Fs } fails { RosterError } {
+    let n: u64 = 1
+    while exists("${c.store}.old-$n") { n += 1 }
+    let kept: str = "${c.store}.old-$n"
+    rename(c.store, kept)?
+    rename(fresh, c.store) catch { e => { rename(kept, c.store)?; fail err(e.msg.clone()) } }
+    kept
 }
 
 priv fn store_payload(c: Ctx, it: Item, patch: str) needs { std.sys.Fs } fails { RosterError } {
@@ -300,8 +463,7 @@ priv fn cmd_publish(c: Ctx, omarchy: str, only: Vec<str>, dry: bool, yes: bool, 
     let chosen: Vec<str> = if yes { ticked.clone() } else {
         pick("Share which items? Space ticks, Enter confirms.", labels, ticked) ?? { fail err("cancelled. Nothing was shared") }
     }
-    let origin = ask(["git", "-C", c.store.clone(), "remote", "get-url", "origin"]) ?? ""
-    refuse_public(origin.trim())?
+    refuse_public(origin_of(c))?
     let n: u64 = 0
     for i in 0..offers.len() {
         if !chosen.contains(labels[i]) { continue }
@@ -411,9 +573,9 @@ priv fn cmd_status_json(c: Ctx, version: str) needs { std.sys.Fs, std.sys.Proces
             on: move on,
         })
     }
-    let origin = ask(["git", "-C", c.store.clone(), "config", "--get", "remote.origin.url"]) ?? ""
-    let place: str = if origin.contains("github.com") { "GitHub" } else if origin.trim().is_empty() { "" } else { "your git repo" }
-    let report = Report { place, version: version.clone(), computer: c.name.clone(), fresh: pulled is .Ok(_), computers: names, items: rows }
+    let origin = origin_of(c)
+    let place: str = if (web_page(origin) ?? "").starts_with("https://github.com/") { "GitHub" } else if origin.trim().is_empty() { "" } else { "your git repo" }
+    let report = Report { place, address: strip_login(origin), page: web_page(origin) ?? "", moved: moved_to(c.store), version: version.clone(), computer: c.name.clone(), fresh: pulled is .Ok(_), computers: names, items: rows }
     out(std.json.encode(report))
 }
 
@@ -658,7 +820,7 @@ priv fn dispatch(args: Vec<str>) -> u8
     let home = std.sys.Env.var("HOME") ?? ""
     if home.is_empty() { fail err("HOME is not set") }
     if verb == "init" {
-        cmd_init(home, rest)?
+        cmd_init(home, rest, yes)?
         return 0
     }
     if !exists(config_path(home)) { fail err("run this first: omarchy-roster init") }
@@ -667,7 +829,7 @@ priv fn dispatch(args: Vec<str>) -> u8
     let c = Ctx { home: home.clone(), name: cfg.name.clone(), store: cfg.store.clone() }
     match verb {
         "publish" => cmd_publish(c, std.sys.Env.var("OMARCHY_PATH") ?? "/usr/share/omarchy", rest, dry, yes, all, json)?,
-        "connect" => cmd_connect(c, rest)?,
+        "move" | "connect" => cmd_move(c, rest, dry, yes)?,
         "choose" => cmd_choose(c, all)?,
         "want" => cmd_mark(c, rest, true)?,
         "skip" => cmd_mark(c, rest, false)?,

@@ -32,6 +32,10 @@ pub struct Computer { pub name: str, pub choices: Vec<Choice> }
 @derive(std.Json, Eq)
 pub struct Synced { pub id: str, pub shared: str, pub here: str }
 
+/// Left in a repo that the list has moved away from.
+@derive(std.Json)
+pub struct Moved { pub to: str }
+
 @derive(std.Json, Eq)
 pub struct Config { pub name: str, pub store: str }
 
@@ -59,7 +63,7 @@ pub struct Loose { pub name: str, pub what: str }
 pub struct Offers { pub items: Vec<Offer>, pub held: Vec<Held>, pub system: u64, pub by_hand: Vec<Loose> }
 
 @derive(std.Json)
-pub struct Report { pub version: str, pub computer: str, pub fresh: bool, pub place: str, pub computers: Vec<str>, pub items: Vec<Row> }
+pub struct Report { pub version: str, pub computer: str, pub fresh: bool, pub place: str, pub address: str, pub page: str, pub moved: str, pub computers: Vec<str>, pub items: Vec<Row> }
 
 pub struct Ctx { pub home: str, pub name: str, pub store: str }
 

@@ -31,9 +31,12 @@ cat >"$t/bin/omarchy-plugin-add" <<'S'
 git clone -q -- "$1" "$HOME/.config/omarchy/plugins/acme.music"
 echo '{"bar":"changed by plugin add"}' >"$HOME/.config/omarchy/shell.json"
 S
-cat >"$t/bin/curl" <<'S'
+real=$(command -v git)
+cat >"$t/bin/git" <<S
 #!/bin/bash
-[[ ${!#} == */open ]] && printf 200 || printf 404
+# The check for public repos asks without any sign-in. Here only addresses that end in /open are public.
+if [[ \${GIT_CONFIG_GLOBAL:-} == /dev/null && \$1 == ls-remote ]]; then [[ \${!#} == */open ]]; exit; fi
+exec $real "\$@"
 S
 cat >"$t/bin/gh" <<'S'
 #!/bin/bash
@@ -150,6 +153,40 @@ if o=$(on solo init solo https://github.com/me/open 2>&1); then echo "public rep
 has "$o" "is public"; [[ ! -e $t/solo/.config/omarchy-roster ]]
 on solo init solo >/dev/null; on solo publish --yes >/dev/null
 touch "$t/solo/made"; if VIS=PUBLIC on solo connect >/dev/null 2>&1; then echo "public data repo was accepted"; exit 1; fi
-rm "$t/solo/made"; on solo connect >/dev/null; [[ -e $t/solo/made ]]
+rm "$t/solo/made"; on solo connect --yes >/dev/null; [[ -e $t/solo/made ]]
 git -C "$t/up/data" show main:catalog.json | grep -q example-app
+
+# Moving the list to another repo loses nothing, and the other computers can follow
+bad() { local want=$1; shift; if o=$(on "$@" 2>&1); then echo "was accepted: $*"; exit 1; fi; has "$o" "$want"; }
+mkdir -p "$t"/{one,two}/.config/hypr; echo example-app >"$t/one/pkgs"; : >"$t/two/pkgs"
+for r in a b c d e; do git init -q --bare "$t/$r.git"; done
+GIT_CONFIG_GLOBAL="$t/noname" on one init one "$t/a.git" >/dev/null
+GIT_CONFIG_GLOBAL="$t/noname" on one publish --yes >/dev/null # works for someone who never told git a name
+bad "already has a computer called one" two init one "$t/a.git"; [[ ! -e $t/two/.local/share/omarchy-roster ]]
+on two init two "$t/a.git" >/dev/null; on two skip package:example-app >/dev/null
+gone() { if git -C "$t/$1.git" show main:moved.json >/dev/null 2>&1; then echo "$1 still has the note"; exit 1; fi; }
+seed() { git clone -q "$t/$1.git" "$t/seed-$1"; echo hi >"$t/seed-$1/$2"; git -C "$t/seed-$1" add -A; git -C "$t/seed-$1" commit -qm x; git -C "$t/seed-$1" push -q origin HEAD; }
+seed b README.md; seed c notes.txt
+before=$(git -C "$t/a.git" rev-parse main)
+has "$(on one move "$t/b.git" --dry-run)" "will be copied"; [[ $(git -C "$t/a.git" rev-parse main) == "$before" ]]
+bad "already uses that repo" one move "$t/a.git"; bad "has other files in it" one move "$t/c.git"
+on one move "$t/b.git" --yes >/dev/null
+git -C "$t/b.git" show main:catalog.json | grep -q example-app; git -C "$t/b.git" show main:README.md >/dev/null 2>&1 && { echo "kept a file that is not part of the list"; exit 1; }
+git -C "$t/a.git" show main:catalog.json | grep -q example-app
+gone b
+bad "moved to $t/b.git" two publish --dry-run; [[ $(on two status --json | jq -r .moved) == "$t/b.git" ]]
+bad "Use that address first" two move "$t/d.git"
+on two move "$t/b.git" --yes >/dev/null; has "$(on two status)" "package:example-app"; [[ $(on two status --json | jq '.computers | length') == 2 ]]
+echo second-app >>"$t/two/pkgs"; on two publish --yes >/dev/null; has "$(on one status)" "package:second-app"
+# Back to the first repo, which has a note in it
+on one move "$t/a.git" --yes >/dev/null; on two move "$t/a.git" --yes >/dev/null; has "$(on two status)" "package:second-app"
+# A different list is never mixed in
+mkdir -p "$t/far/.config"; echo far-app >"$t/far/pkgs"; on far init far "$t/e.git" >/dev/null; on far publish --yes >/dev/null
+has "$(on two move "$t/e.git" --dry-run)" "different list, with 1 items"; on two move "$t/e.git" --yes >/dev/null
+hasnt "$(on two status)" second-app; has "$(on one status)" second-app; [[ -e $t/two/.local/share/omarchy-roster.old-1/catalog.json ]]
+# A repo that cannot be written to changes nothing
+git init -q --bare "$t/f.git"; printf '#!/bin/sh\nexit 1\n' >"$t/f.git/hooks/pre-receive"; chmod +x "$t/f.git/hooks/pre-receive"
+bad "still uses the old repo" one move "$t/f.git" --yes; on one status >/dev/null
+[[ $(on one status --json | jq -r .address) == "$t/a.git" ]]; gone a
+[[ ! -e $t/one/.local/share/omarchy-roster.new ]]
 echo "two-computers: ok"

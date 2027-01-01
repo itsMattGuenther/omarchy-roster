@@ -9,7 +9,7 @@ pub struct Row {
 }
 
 @derive(std.Json, Eq)
-pub struct Report { pub version: str, pub computer: str, pub fresh: bool, pub place: str, pub computers: Vec<str>, pub items: Vec<Row> }
+pub struct Report { pub version: str, pub computer: str, pub fresh: bool, pub place: str, pub address: str, pub page: str, pub moved: str, pub computers: Vec<str>, pub items: Vec<Row> }
 
 @derive(std.Json, Eq)
 pub struct Offer { pub id: str, pub kind: str, pub name: str, pub note: str, pub tag: str, pub ticked: bool }
@@ -189,8 +189,14 @@ pub fn complaint(text: str) -> str {
     let last: str = ""
     for l in text.lines() { if !l.trim().is_empty() { last = l.trim() } }
     if last.starts_with("omarchy-roster: ") { last = last[16..last.len()].clone() }
+    if last.contains("already has a computer called") && last.contains("--yes") {
+        return "Another computer already has this name. Use a new one, or keep it if this is that computer set up again."
+    }
+    if last.contains("GitHub command is not") { return "This computer is not signed in to GitHub yet." }
     if last.is_empty() { return "Something went wrong. Run omarchy-roster status in a terminal to see more." }
-    "${last[0..1].upper()}${last[1..last.len()]}"
+    let end: str = if last.ends_with(".") { "" } else { "." }
+    if last.starts_with("http") { return "$last$end" }
+    "${last[0..1].upper()}${last[1..last.len()]}$end"
 }
 
 /// A word that is safe in a shell command.

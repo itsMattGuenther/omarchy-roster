@@ -19,11 +19,14 @@ omarchy-roster-linux-x86_64/install.sh
 
 Then open **Omarchy Roster** from the app launcher. Everything goes in your home folder, without sudo.
 
-To share through GitHub, sign in once on each computer. Pick GitHub.com and HTTPS, and say yes to signing in Git with your GitHub login. The setup screen also has a button for this.
+The first screen asks for two things:
 
-```sh
-gh auth login
-```
+1. **A name** for this computer, different on each one.
+2. **Where to keep the list.** Either your GitHub account, where it makes a private repo called `omarchy-roster-data`, or another private repo of your own. That can be on GitHub (`me/my-setup`), GitLab, or your own server.
+
+To use GitHub, press **Sign in to GitHub** when it asks. It installs the GitHub command if it is missing. In a terminal the same is `omarchy-pkg-add github-cli && gh auth login`.
+
+It refuses a repo that anyone can read, and a repo that holds other files. It can only check for public access when the repo has a web address, so look twice on your own server.
 
 On a computer without a screen, only the terminal command is needed:
 
@@ -41,6 +44,7 @@ To remove it, run `~/.local/lib/omarchy-roster/install.sh --remove`. That keeps 
 - **This computer** lists what you installed or changed here, and whether each thing is on GitHub. Tick what you want and press Send. Nothing is sent by itself.
 - **New and updates** shows what your other computers sent. Tick what this computer should have, save, then review and apply.
 - **Everything**, or one kind of item, shows the whole shared list. Untick something to ignore it here.
+- **GitHub repo** shows where the list is, and moves it to another repo. You see what will happen first. The old repo is kept, and your other computers are asked to follow.
 - **Undo last apply** puts back the files it replaced.
 
 Installing apps opens a terminal window, because that asks for your password. Keys: arrows to move (or `j` and `k`), space to tick, `/` to search, Ctrl+R to check again, Ctrl+Q to close.
@@ -57,7 +61,7 @@ omarchy-roster publish --dry-run   # look first
 omarchy-roster publish             # tick what to share
 ```
 
-`init` can make a private repo called `omarchy-roster-data` in your own GitHub account, if `gh` is signed in. Any other private git repo works too. It refuses a repo that anyone can open.
+`init` uses your GitHub account or any other private git repo. To keep the list somewhere else later, run `omarchy-roster move me/other-repo`.
 
 On each other computer:
 

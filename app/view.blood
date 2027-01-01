@@ -161,13 +161,13 @@ fn sidebar(s: App, mut v: ui.View<Msg>) {
             line(mut v, "name", r.computer, p.text, 16.0, BOLD)
             v.row("state", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                 if s.busy { spinner(mut v, p, "spin", 12.0) } else {
-                    let dot = v.style(ui.Style { bg: .Some(if r.fresh && s.trouble is .None && r.counts().unsent() == 0 { p.good } else { p.warn }), radius: 4.0 })
+                    let dot = v.style(ui.Style { bg: .Some(if r.fresh && s.trouble is .None && r.counts().unsent() == 0 && !r.items.is_empty() { p.good } else { p.warn }), radius: 4.0 })
                     v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot })
                 }
                 let c = r.counts()
-                let now: str = if c.unsent() > 0 { "${plural(c.unsent(), "change", "changes")} not sent yet" }
+                let now: str = if !r.moved.is_empty() { "Your list moved" } else if r.items.is_empty() { "Nothing sent yet" } else if c.unsent() > 0 { "${plural(c.unsent(), "change", "changes")} not sent yet" }
                     else if c.apply > 0 { "${plural(c.apply, "update", "updates")} to apply" } else { "In step with ${r.home()}" }
-                line(mut v, "t", if s.busy { "Checking" } else if !(s.trouble is .None) { "Could not check" } else if r.fresh { now } else { "Offline, last known list" }, p.dim, 11.5, PLAIN)
+                line(mut v, "t", if s.busy { "Checking" } else if !(s.trouble is .None) { "Could not check" } else if r.fresh || !r.moved.is_empty() { now } else { "Offline, last known list" }, p.dim, 11.5, PLAIN)
             }
         } }
         let n: [u64; 4] = [0, 0, 0, 0]
@@ -186,7 +186,7 @@ fn sidebar(s: App, mut v: ui.View<Msg>) {
         if n[3] > 0 { nav(s, mut v, "g3", "󰏗", "Other", n[3], false, .Group(3)) }
         v.spacer("push", .Fill, .Fill)
         if !slim(v) { v.col("others", ui.Box { pad: ui.Insets { left: 18.0, top: 14.0, right: 14.0, bottom: 18.0 }, gap: 9.0 }) { mut v =>
-            word(mut v, "h", "Computers", p.faint, 11.0, BOLD)
+            if !r.computers.is_empty() { word(mut v, "h", "Computers", p.faint, 11.0, BOLD) }
             for i in 0..r.computers.len() {
                 let name = r.computers[i].clone()
                 let has: u64 = 0
@@ -197,6 +197,8 @@ fn sidebar(s: App, mut v: ui.View<Msg>) {
                 }
             }
         } }
+        nav(s, mut v, "repo", if hub { "󰊤" } else { "󰉋" }, if hub { "GitHub repo" } else { "Your repo" }, 0, false, .Repo)
+        v.spacer("below", .Fill, .Fixed(8.0))
         rule(mut v, p, "r")
         v.row("undo", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets.xy(if slim(v) { 3.0 } else { 6.0 }, 0.0) }) { mut v =>
             button(mut v, p, "b", if slim(v) { "󰕌" } else { "󰕌  Undo last apply" }, .Quiet, .Undo)
@@ -283,6 +285,7 @@ fn main_side(s: App, mut v: ui.View<Msg>) {
     let p = s.colors
     v.col("main", ui.Box { h: .Fill }) { mut v =>
         if s.page is .Share { share_page(s, mut v); return }
+        if s.page is .Repo { repo_page(s, mut v); return }
         let c = s.counts()
         let title: str = match s.page { .Waiting => "New and updates", .Group(g) => GROUPS[g], _ => "Everything" }
         header(s, mut v, title, if s.page is .Waiting { "From your other computers, for this one" } else { "Tick what this computer should have" })
@@ -404,8 +407,9 @@ fn offer_row(s: App, i: Offer, open: bool, mut v: ui.View<Msg>) {
 
 fn stop(s: App, mut v: ui.View<Msg>, key: str, glyph: str, title: str, sub: str) {
     let p = s.colors
-    let st = v.style(ui.Style { bg: .Some(p.raised), border_w: 1.0, border: .Some(p.line), pad: ui.Insets.xy(if slim(v) { 8.0 } else { 14.0 }, 0.0) })
+    let st = v.style(ui.Style { bg: .Some(p.raised), hover_bg: .Some(if key == "hub" { ui.Color.mix_srgb(p.raised, p.text, 0.08) } else { p.raised }), border_w: 1.0, border: .Some(p.line), pad: ui.Insets.xy(if slim(v) { 8.0 } else { 14.0 }, 0.0) })
     v.row(key, ui.Box { h: .Fixed(60.0), align: .Center, gap: 10.0, style: st }) { mut v =>
+        if key == "hub" { v.on_click(.Go(.Repo)) }
         if !slim(v) { sign(mut v, glyph, p.dim, 20.0) }
         v.col("t", ui.Box { gap: 2.0 }) { mut v =>
             line(mut v, "a", title, p.text, 12.5, BOLD)
@@ -428,7 +432,7 @@ fn flow(s: App, mut v: ui.View<Msg>) {
     let others: Vec<str> = []
     for name in r.computers { if name != r.computer { others.push(name.clone()) } }
     let place: str = if r.place == "GitHub" { "GitHub" } else { "Shared list" }
-    let unsent = r.counts().unsent() > 0
+    let unsent = r.counts().unsent() > 0 || r.items.is_empty()
     v.row("flow", ui.Box { w: .Fixed(std.f32.min(820.0, v.vp().w - if slim(v) { 112.0 } else { 292.0 })), align: .Center }) { mut v =>
         stop(s, mut v, "me", "󰍹", "This computer", r.computer)
         arrow(mut v, p, "a1", "you send", if unsent { p.warn } else { p.good })
@@ -571,6 +575,7 @@ fn sheet(s: App, mut v: ui.View<Msg>) {
             let title: str = match s.sheet {
                 .Review => "Apply ${plural(rows.len(), "update", "updates")}",
                 .Undo => "Undo the last apply",
+                .Move => "Use another repo",
                 .Finished => if s.worked { "Done" } else { "Some of it did not work" },
                 _ => s.doing,
             }
@@ -599,6 +604,11 @@ fn sheet(s: App, mut v: ui.View<Msg>) {
                 } else if s.log.is_empty() {
                     line(mut v, "wait", if s.sheet is .Running { "Working" } else { "No changes were needed." }, p.dim, 12.5, PLAIN)
                 } else {
+                    if s.sheet is .Move {
+                        let st = v.style(ui.Style { color: .Some(p.text), font: ui.Font.sized(13.0, PLAIN) })
+                        v.col("plan", ui.Box { gap: 10.0 }) { mut v => for i in 0..s.log.len() { v.text_box("p $i", s.log[i], .Fill, .Hug, st) } }
+                        return
+                    }
                     for i in 0..s.log.len() { v.row_ix(i, ui.Box { h: .Fixed(24.0), align: .Center }) { mut v => line(mut v, "t", s.log[i], p.dim, 12.0, PLAIN) } }
                 }
             }
@@ -614,6 +624,10 @@ fn sheet(s: App, mut v: ui.View<Msg>) {
                     .Review => {
                         button(mut v, p, "no", "Cancel", .Quiet, .Close)
                         button(mut v, p, "yes", "Apply", .Main, .Apply)
+                    }
+                    .Move => {
+                        button(mut v, p, "no", "Cancel", .Quiet, .Close)
+                        button(mut v, p, "yes", "Use this repo", .Main, .MoveNow)
                     }
                     .Undo => {
                         let some = !s.log.is_empty() && s.log[0].starts_with("Put back")
@@ -646,6 +660,79 @@ fn choice(s: App, mut v: ui.View<Msg>, key: str, title: str, sub: str, on: bool,
     }
 }
 
+/// The two kinds of place a list can live.
+fn where_to(s: App, mut v: ui.View<Msg>, title: str) {
+    let p = s.colors
+    v.col("where", ui.Box { gap: 8.0 }) { mut v =>
+        line(mut v, "l", title, p.dim, 12.0, PLAIN)
+        choice(s, mut v, "gh", "My GitHub account", "A private repo called omarchy-roster-data, made for you", s.github, .UseGithub(true))
+        choice(s, mut v, "git", "Another private repo", "One you made on GitHub, GitLab or your own server", !s.github, .UseGithub(false))
+        if !s.github {
+            let field = v.style(ui.Style { bg: .Some(p.raised), border_w: 1.0, border: .Some(p.line), pressed_border: .Some(p.accent), pad: ui.Insets.xy(14.0, 0.0), color: .Some(if s.address.is_empty() { p.faint } else { p.text }), caret_ink: .Some(p.accent), font: ui.Font.sized(13.0, PLAIN) })
+            v.field("addr", "me/my-setup, or a git address", s.address, ui.FieldSpec { h: .Fixed(38.0), style: field }, { move t => .Address(t) })
+        }
+    }
+}
+
+fn trouble(s: App, mut v: ui.View<Msg>) {
+    if s.note.is_empty() { return }
+    let st = v.style(ui.Style { color: .Some(if s.note.starts_with("Finish") { s.colors.warn } else { s.colors.bad }), font: ui.Font.sized(12.5, PLAIN) })
+    v.text_box("note", s.note, .Fill, .Hug, st)
+}
+
+fn sign_in(s: App, mut v: ui.View<Msg>) {
+    if s.note.contains("signed in to GitHub") { button(mut v, s.colors, "sign", "Sign in to GitHub", .Plain, .SignIn) }
+}
+
+/// Where the list is now, and a safe way to keep it somewhere else.
+fn repo_page(s: App, mut v: ui.View<Msg>) {
+    let p = s.colors
+    let .Some(r) = s.report else { return }
+    v.row("head", ui.Box { align: .Center, pad: ui.Insets { left: 28.0, top: 20.0, right: 28.0, bottom: 16.0 } }) { mut v =>
+        v.col("t", ui.Box { gap: 4.0 }) { mut v =>
+            line(mut v, "a", if r.place == "GitHub" { "GitHub repo" } else { "Your repo" }, p.text, 19.0, BOLD)
+            line(mut v, "b", "Where your computers keep the shared list", p.dim, 12.0, PLAIN)
+        }
+    }
+    v.scroll("list", ui.Box { h: .Fill, pad: ui.Insets { left: 28.0, top: 0.0, right: 28.0, bottom: 24.0 } }) { mut v =>
+        v.col("in", ui.Box { w: .Fixed(std.f32.min(640.0, v.vp().w - if slim(v) { 112.0 } else { 292.0 })), gap: 26.0 }) { mut v =>
+            if !r.moved.is_empty() {
+                let st = v.style(ui.Style { bg: .Some(ui.Color.mix_srgb(p.bg, p.warn, 0.08)), border_w: 1.0, border: .Some(ui.Color.mix_srgb(p.bg, p.warn, 0.5)), pad: ui.Insets.xy(18.0, 16.0) })
+                v.col("moved", ui.Box { gap: 10.0, style: st }) { mut v =>
+                    line(mut v, "a", "Another computer moved your list", p.text, 13.5, BOLD)
+                    line(mut v, "b", r.moved, p.dim, 12.5, PLAIN)
+                    v.row("go", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                        if s.busy { spinner(mut v, p, "spin", 20.0) } else { button(mut v, p, "yes", "Follow it", .Main, .Follow); sign_in(s, mut v) }
+                    }
+                }
+                trouble(s, mut v)
+                return
+            }
+            let st = v.style(ui.Style { bg: .Some(p.raised), border_w: 1.0, border: .Some(p.line), pad: ui.Insets.xy(18.0, 16.0) })
+            v.row("now", ui.Box { align: .Center, gap: 16.0, style: st }) { mut v =>
+                sign(mut v, if r.place == "GitHub" { "󰊤" } else { "󰉋" }, if r.address.is_empty() { p.warn } else { p.good }, 26.0)
+                v.col("t", ui.Box { gap: 4.0 }) { mut v =>
+                    line(mut v, "a", if r.address.is_empty() { "Only on this computer" } else { r.address.replace("https://", "") }, p.text, 13.5, BOLD)
+                    line(mut v, "b", if r.address.is_empty() { "Add a repo, so your other computers can get the list." } else { "${plural(r.items.len(), "item", "items")} from ${plural(r.computers.len(), "computer", "computers")}" }, p.dim, 12.0, PLAIN)
+                }
+                if r.page.starts_with("https://") { button(mut v, p, "open", "Open in browser", .Plain, .OpenRepo) }
+            }
+            v.col("change", ui.Box { gap: 14.0 }) { mut v =>
+                where_to(s, mut v, if r.address.is_empty() { "Add a repo" } else { "Use another repo" })
+                trouble(s, mut v)
+                v.row("go", ui.Box { align: .Center, gap: 14.0 }) { mut v =>
+                    if s.busy { spinner(mut v, p, "spin", 20.0); word(mut v, "t", "Looking at the repo", p.dim, 12.0, PLAIN) }
+                    else {
+                        if s.github || !s.address.trim().is_empty() { button(mut v, p, "plan", "Check it", .Main, .PlanMove) } else { off_button(mut v, p, "off", "Check it") }
+                        sign_in(s, mut v)
+                        line(mut v, "t", "You see what will happen before anything changes.", p.dim, 12.0, PLAIN)
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn welcome(s: App, mut v: ui.View<Msg>) {
     let p = s.colors
     v.col("welcome", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
@@ -667,18 +754,14 @@ fn welcome(s: App, mut v: ui.View<Msg>) {
                 line(mut v, "l", "Name, different on each computer", p.dim, 12.0, PLAIN)
                 v.field("f", "laptop", s.name, ui.FieldSpec { h: .Fixed(38.0), style: field }, { move t => .Name(t) })
             }
-            v.col("where", ui.Box { gap: 8.0 }) { mut v =>
-                line(mut v, "l", "Where the list lives", p.dim, 12.0, PLAIN)
-                choice(s, mut v, "gh", "My GitHub account", "A private repo that only you can open", s.github, .UseGithub(true))
-                choice(s, mut v, "git", "Another private git repo", "Paste its address", !s.github, .UseGithub(false))
-                if !s.github { v.field("addr", "git@example.com:me/setup.git", s.address, ui.FieldSpec { h: .Fixed(38.0), style: field }, { move t => .Address(t) }) }
-            }
-            if !s.note.is_empty() { line(mut v, "note", s.note, p.bad, 12.0, PLAIN) }
+            where_to(s, mut v, "Where to keep the list")
+            trouble(s, mut v)
             v.row("go", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                 if s.busy { spinner(mut v, p, "spin", 20.0) }
                 else {
-                    if !s.name.trim().is_empty() && (s.github || !s.address.trim().is_empty()) { button(mut v, p, "yes", "Set up", .Main, .SetUp) }
-                    if s.note.contains("not signed in") { button(mut v, p, "sign", "Sign in to GitHub", .Plain, .SignIn) }
+                    if !s.name.trim().is_empty() && (s.github || !s.address.trim().is_empty()) { button(mut v, p, "yes", "Set up", .Main, .SetUp(false)) }
+                    if s.note.contains("already has this name") { button(mut v, p, "again", "Keep this name", .Plain, .SetUp(true)) }
+                    sign_in(s, mut v)
                 }
             }
         }

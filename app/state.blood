@@ -2,13 +2,13 @@
 namespace roster_app
 
 @derive(Eq, Copy)
-pub enum Page { Waiting, All, Group(u64), Share }
+pub enum Page { Waiting, All, Group(u64), Share, Repo }
 
 @derive(Eq, Copy)
 pub enum Trouble { None, Missing, Setup, Failed }
 
 @derive(Eq, Copy)
-pub enum Sheet { None, Review, Running, Finished, Undo }
+pub enum Sheet { None, Review, Running, Finished, Undo, Move }
 
 @derive(Eq)
 pub enum Msg {
@@ -34,7 +34,11 @@ pub enum Msg {
     Name(str)
     Address(str)
     UseGithub(bool)
-    SetUp
+    SetUp(bool)
+    PlanMove
+    MoveNow
+    Follow
+    OpenRepo
     SignIn
     Move(Step)
     Find
@@ -74,7 +78,7 @@ pub struct App {
 }
 
 pub fn App.task(mut s: App, kind: JobKind, words: Vec<str>) {
-    let argv: Vec<str> = ["/usr/bin/env", "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes", s.program.clone()]
+    let argv: Vec<str> = ["/usr/bin/env", "GIT_TERMINAL_PROMPT=0", "GIT_SSH_COMMAND=ssh -oBatchMode=yes -oStrictHostKeyChecking=accept-new", s.program.clone()]
     for w in words { argv.push(w.clone()) }
     s.queue.push(Task { kind: kind.clone(), argv })
 }
@@ -84,6 +88,9 @@ pub fn App.terminal(mut s: App, command: str) {
     s.queue.push(Task { kind: .Terminal, argv: ["omarchy-launch-floating-terminal-with-presentation", command.clone()] })
     s.outside = 300
 }
+
+/// Where setup or a move should keep the list: `github`, or what was typed.
+pub fn App.destination(s: App) -> str { if s.github { "github" } else { s.address.trim() } }
 
 pub fn App.check(mut s: App) {
     for t in s.queue { if t.kind is .Status { return } }
@@ -235,6 +242,8 @@ pub fn App.update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .Go(p) => {
+            s.note = ""
+            if p is .Repo { if s.report is .Some(r) { s.github = r.place != "GitHub" } }
             s.page = p
             s.query = ""
             s.cursor = ""
@@ -300,11 +309,30 @@ pub fn App.update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Name(t) => s.name = t,
         .Address(t) => s.address = t,
         .UseGithub(b) => s.github = b,
-        .SetUp => {
+        .SetUp(again) => {
             s.note = ""
-            s.task(.Init, ["init", s.name.trim(), if s.github { "github" } else { s.address.trim() }])
+            let words: Vec<str> = ["init", s.name.trim(), s.destination()]
+            if again { words.push("--yes") }
+            s.task(.Init, words)
         }
-        .SignIn => s.terminal("gh auth login -h github.com -p https -w && gh auth setup-git"),
+        .PlanMove => {
+            s.note = ""
+            s.task(.MovePlan, ["move", s.destination(), "--dry-run"])
+        }
+        .MoveNow => change(mut s, .Move, "Changing the repo", ["move", s.destination(), "--yes"]),
+        .Follow => if s.report is .Some(r) {
+            s.github = false
+            s.address = r.moved.clone()
+            s.note = ""
+            s.task(.MovePlan, ["move", s.destination(), "--dry-run"])
+        },
+        .OpenRepo => if s.report is .Some(r) {
+            if r.page.starts_with("https://") { s.queue.push(Task { kind: .Terminal, argv: ["xdg-open", r.page.clone()] }) }
+        }
+        .SignIn => {
+            s.terminal("omarchy-pkg-add github-cli && gh auth login -h github.com -p https -w")
+            s.note = "Finish signing in in the terminal window, then press the button here again."
+        }
         .Move(to) => {
             let lines = s.lines()
             let .Some(id) = step(lines, s.cursor, to) else { return }
@@ -331,6 +359,7 @@ pub fn App.finish(mut s: App, o: Outcome) {
                 s.report = .Some(r.clone())
                 // The first page is what there is to do: pick from the others, or send from here.
                 if begin && r.counts().apply + r.counts().fresh == 0 { s.page = .Share }
+                if !r.moved.is_empty() { s.page = .Repo }
                 if s.page is .Share { s.look() }
                 if s.outside > 0 && r.counts().apply == 0 {
                     s.outside = 0
@@ -362,15 +391,27 @@ pub fn App.finish(mut s: App, o: Outcome) {
             } else { s.note = complaint(o.err) }
         }
         .Save => if o.ok { s.edits = []; s.note = "" } else { s.queue = []; s.note = complaint(o.err) },
-        .Apply | .Publish | .Undo => {
+        .Apply | .Publish | .Undo | .Move => {
             s.take_log(o.out)
             s.worked = o.ok
             if !o.ok && !o.err.is_empty() { s.log.push(complaint(o.err)) }
+            if o.ok && o.kind is .Move {
+                // The plan was on screen a moment ago. Only the result is news.
+                let news: Vec<str> = []
+                let on = false
+                for l in s.log { if l.starts_with("Done") { on = true }; if on { news.push(l.clone()) } }
+                s.log = news
+                s.address = ""
+            }
             if o.ok && o.kind is .Publish { s.log.push("Your other computers find this under New and updates.") }
             s.sheet = .Finished
             s.offers = .None
             s.picks = []
         }
+        .MovePlan => if o.ok {
+            s.take_log(o.out)
+            s.sheet = .Move
+        } else { s.note = complaint(o.err) },
         .UndoPlan => {
             s.take_log(o.out)
             if !o.ok { s.log = [complaint(o.err)] }
