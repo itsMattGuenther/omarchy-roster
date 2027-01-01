@@ -1,22 +1,55 @@
 namespace omarchy_roster
 
 /// An item found on this computer. `hold` says why it must not be shared.
-pub struct Found { pub item: Item, pub hold: str }
+pub struct Found { pub item: Item, pub hold: str, pub patch: str = "" }
 
 priv fn found(kind: str, name: str, source: str, note: str) -> Found {
     Found { item: Item { kind: kind.clone(), name: name.clone(), source: source.clone(), note: note.clone() }, hold: "" }
 }
 
-priv fn hardware_package(n: str) -> bool {
-    for p in ["nvidia", "lib32-nvidia", "libva-nvidia", "cuda", "cudnn", "amd-ucode", "intel-ucode", "linux",
-        "vulkan-", "lib32-vulkan-", "xf86-video", "goxlr", "broadcom", "sof-firmware", "intel-media"] {
-        if n.starts_with(p) { return true }
+@derive(Eq, Show, Copy)
+pub enum Class {
+    App,
+    /// Tied to a device or graphics card.
+    Hardware,
+    /// A library, font or plug-in that another app pulls in by itself.
+    Support,
+    /// Part of how this computer boots and runs.
+    System,
+}
+
+priv fn starts_any(n: str, words: [str]) -> bool {
+    for w in words { if n.starts_with(w) { return true } }
+    false
+}
+
+/// True when a name points at one device or graphics card.
+pub fn hardware_name(name: str) -> bool {
+    let n = std.text.ascii_lower_str(name)
+    for w in ["nvidia", "cuda", "cudnn", "rocm", "goxlr", "streamdeck", "insta360", "fingerprint", "vulkan-", "libva-",
+        "xf86-video", "xf86-input", "broadcom", "intel-media"] {
+        if n.contains(w) { return true }
     }
     false
 }
 
+pub fn class_of(n: str) -> Class {
+    for w in ["base", "base-devel", "sudo", "sddm", "greetd", "limine", "grub", "mkinitcpio", "dracut", "efibootmgr",
+        "zram-generator", "btrfs-progs", "e2fsprogs", "xfsprogs", "cryptsetup", "lvm2", "snapper", "networkmanager", "iwd",
+        "pacman-contrib", "omarchy", "omarchy-settings", "omarchy-keyring", "libpulse", "wireplumber", "amd-ucode",
+        "intel-ucode", "sof-firmware", "fuse2", "fuse3", "linux"] {
+        if n == w { return .System }
+    }
+    if starts_any(n, ["linux-", "limine-", "pipewire", "omarchy-nvim"]) || n.ends_with("-keyring") { return .System }
+    if hardware_name(n) { return .Hardware }
+    if starts_any(n, ["python-", "lib32-", "lib", "gst-", "qt5-", "qt6-", "pyside", "ttf-", "otf-", "noto-", "xorg-", "perl-",
+        "ruby-", "haskell-"]) && !n.starts_with("libre") { return .Support }
+    .App
+}
+
 priv fn hardware_text(rel: str, text: str) -> bool {
-    if rel.ends_with("/monitors.lua") || rel.ends_with("/monitors.conf") { return true }
+    if rel.ends_with("/monitors.lua") || rel.ends_with("/monitors.conf") || hardware_name(rel) { return true }
+    if !rel.starts_with(".config/hypr/") && !rel.starts_with(".config/uwsm/") { return false }
     for w in ["LIBVA_DRIVER_NAME", "NVIDIA", "nvidia", "AQ_DRM_DEVICES", "hl.monitor("] {
         if text.contains(w) { return true }
     }
@@ -60,6 +93,37 @@ priv fn settings(home: str) -> Vec<str> needs { std.sys.Fs } {
     out
 }
 
+/// True when a file is still the copy Omarchy ships.
+priv fn is_default(home: str, omarchy: str, rel: str) -> bool needs { std.sys.Fs } {
+    // Hooks Omarchy or its packages put in place, and its one-time questions after an update.
+    for h in ["post-update.d/setup-agent.hook", "post-update.d/setup-fingerprint.hook", "post-update.d/install-voxtype.hook",
+        "theme-set.d/10-owe-sync"] {
+        if rel == ".config/omarchy/hooks/$h" { return true }
+    }
+    let stock: str = if rel == ".config/omarchy/branding/screensaver.txt" { "$omarchy/logo.txt" } else if rel.starts_with(".config/") { "$omarchy/config/${rel[8..rel.len()]}" } else { "$omarchy/default/bashrc" }
+    if !exists(stock) { return false }
+    let mine = read_bytes("$home/$rel") ?? { return false }
+    let theirs = read_bytes(stock) ?? { return false }
+    mine == theirs
+}
+
+/// Everything changed in a git checkout since the last commit its repo also has.
+/// Works on a spare index, so the checkout itself stays as it was.
+pub fn edits(dir: str, spare: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let git: Vec<str> = ["env", "GIT_INDEX_FILE=$spare", "git", "-C", dir.clone()]
+    let base = (ask(with(git, ["merge-base", "HEAD", "@{u}"])) ?? "HEAD").trim()
+    let ok = ask(with(git, ["read-tree", "HEAD"])).is_some() && ask(with(git, ["add", "-A"])).is_some()
+    let out = if ok { ask(with(git, ["diff", "--cached", "--binary", "--no-color", "--no-ext-diff", base])) ?? "" } else { "" }
+    let _ = try remove_tree(spare)
+    out
+}
+
+priv fn with(a: Vec<str>, b: Vec<str>) -> Vec<str> {
+    let out = a.clone()
+    for x in b { out.push(x.clone()) }
+    out
+}
+
 pub fn scan_file(home: str, rel: str) -> Found needs { std.sys.Fs } {
     let f = found("file", rel, "", "")
     let text = read_text("$home/$rel") catch { e => {
@@ -86,7 +150,7 @@ priv fn scan_folder(home: str, rel: str) -> Found needs { std.sys.Fs } {
 }
 
 /// Plugins or themes: git checkouts by address, plain folders by content.
-priv fn scan_added(home: str, sub: str, kind: str) -> Vec<Found> needs { std.sys.Fs, std.sys.Process } {
+priv fn scan_added(home: str, sub: str, kind: str, spare: str) -> Vec<Found> needs { std.sys.Fs, std.sys.Process } {
     let out: Vec<Found> = []
     for e in list("$home/.config/omarchy/$sub") {
         if !(e.kind is .Dir) || e.name.starts_with(".") || junk(e.name) { continue }
@@ -99,15 +163,19 @@ priv fn scan_added(home: str, sub: str, kind: str) -> Vec<Found> needs { std.sys
         let url = strip_login((ask(["git", "-C", dir.clone(), "remote", "get-url", "origin"]) ?? "").trim())
         let f = found(kind, e.name, url, "")
         if !safe_git_url(url) { f.hold = "its git address cannot be used on another computer" }
-        let edits = ask(["git", "-C", dir.clone(), "status", "--porcelain"]) ?? ""
-        let ahead = (ask(["git", "-C", dir.clone(), "rev-list", "--count", "@{u}..HEAD"]) ?? "0").trim()
-        if !edits.trim().is_empty() || ahead != "0" { f.item.note = "has edits here that are not in its git repo" }
+        f.patch = edits(dir, spare)
+        if !f.patch.is_empty() {
+            f.item.note = "with your edits"
+            f.item.hash = hash_text(f.patch)
+            if private_reason("edits", f.patch) is .Some(why) { f.hold = "your edits to it: $why" }
+        }
+        if hardware_name(e.name) { f.item.note = "hardware-specific" }
         out.push(f)
     }
     out
 }
 
-pub fn scan(home: str, omarchy: str, extra: Vec<str>) -> Vec<Found> needs { std.sys.Fs, std.sys.Process } {
+pub fn scan(home: str, omarchy: str, extra: Vec<str>, spare: str) -> Vec<Found> needs { std.sys.Fs, std.sys.Process } {
     let out: Vec<Found> = []
     let stock = stock_packages(omarchy)
     for (flag, kind) in [("-Qqen", "package"), ("-Qqem", "aur")] {
@@ -115,16 +183,21 @@ pub fn scan(home: str, omarchy: str, extra: Vec<str>) -> Vec<Found> needs { std.
         for l in names.lines() {
             let n = l.trim()
             if safe_name(n) && !stock.contains(n) {
-                out.push(found(kind, n, "", if hardware_package(n) { "hardware-specific" } else { "" }))
+                out.push(found(kind, n, "", match class_of(n) {
+                    .App => "",
+                    .Hardware => "hardware-specific",
+                    .Support => "supporting package",
+                    .System => "system package",
+                }))
             }
         }
     }
-    out.append_move(scan_added(home, "plugins", "plugin"))
-    out.append_move(scan_added(home, "themes", "theme"))
+    out.append_move(scan_added(home, "plugins", "plugin", spare))
+    out.append_move(scan_added(home, "themes", "theme", spare))
     let files = settings(home)
     for x in extra { if !files.contains(x) && exists("$home/$x") { files.push(x.clone()) } }
     for rel in files {
-        if !junk(rel) { out.push(scan_file(home, rel)) }
+        if !junk(rel) && (extra.contains(rel) || !is_default(home, omarchy, rel)) { out.push(scan_file(home, rel)) }
     }
     out
 }

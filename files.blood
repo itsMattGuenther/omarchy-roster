@@ -124,8 +124,13 @@ pub fn private_reason(rel: str, text: str) -> Option<str> {
     let low = std.text.ascii_lower_str(rel)
     let parts = low.split("/")
     let leaf: str = if parts.is_empty() { low.clone() } else { parts[parts.len() - 1].clone() }
+    // A program is often named after what it handles, so only its contents count.
+    let program = false
+    for end in [".qml", ".js", ".ts", ".lua", ".py", ".sh", ".svg", ".png", ".md", ".hook"] {
+        if leaf.ends_with(end) { program = true }
+    }
     if leaf == "key" || leaf.starts_with(".env") || leaf.starts_with("id_") || leaf.ends_with(".key")
-        || leaf.ends_with(".pem") || any_of(leaf, ["token", "secret", "credential", "password"]) {
+        || leaf.ends_with(".pem") || (!program && any_of(leaf, ["token", "secret", "credential", "password"])) {
         return .Some("the file name looks private")
     }
     if any_of(text, ["PRIVATE KEY-----", "github_pat_", "ghp_", "sk-ant-", "sk-proj-", "AKIA", "xoxb-"]) {

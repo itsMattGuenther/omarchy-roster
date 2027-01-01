@@ -16,7 +16,7 @@ priv fn help() -> str {
 
   --dry-run   with apply or publish: show the plan only
   --yes       do not ask before making changes
-  --all       with choose: include items already installed here
+  --all       with publish: include system packages. With choose: include items already here
 
 ITEM is the id that status prints, such as package:btop or plugin:acme.music.
 Skipping an item never removes it from a computer.
@@ -178,7 +178,13 @@ priv fn cmd_connect(c: Ctx, args: Vec<str>) needs { std.sys.Process, std.sys.Std
     if ask(["git", "-C", c.store.clone(), "rev-parse", "--verify", "-q", "HEAD"]).is_some() { push(c, "Connect")? }
 }
 
-priv fn store_payload(c: Ctx, it: Item) needs { std.sys.Fs } fails { RosterError } {
+priv fn store_payload(c: Ctx, it: Item, patch: str) needs { std.sys.Fs } fails { RosterError } {
+    if it.from_git() {
+        let at: str = "${c.store}/${it.patch()}"
+        remove_tree(at)?
+        if !patch.is_empty() { write_text(at, patch)? }
+        return
+    }
     let from: str = "${c.home}/${it.name}"
     let to: str = "${c.store}/files/${it.name}"
     remove_tree(to)?
@@ -189,7 +195,19 @@ priv fn store_payload(c: Ctx, it: Item) needs { std.sys.Fs } fails { RosterError
     }
 }
 
-priv fn cmd_publish(c: Ctx, only: Vec<str>, dry: bool, yes: bool)
+/// The order of the publish list. Items at 3 and above start unticked.
+priv fn rank(it: Item) -> u64 {
+    if it.note == "system package" { return 5 }
+    if it.note == "supporting package" { return 4 }
+    if it.note == "hardware-specific" { return 3 }
+    match it.kind {
+        "plugin" | "theme" | "folder" => 0,
+        "file" => 1,
+        _ => 2,
+    }
+}
+
+priv fn cmd_publish(c: Ctx, omarchy: str, only: Vec<str>, dry: bool, yes: bool, all: bool)
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
     pull(c)?
     let cat = load_catalog(c)?
@@ -204,13 +222,22 @@ priv fn cmd_publish(c: Ctx, only: Vec<str>, dry: bool, yes: bool)
             extra.push(rel)
         }
     }
-    let omarchy: str = "/usr/share/omarchy"
     let offers: Vec<Item> = []
+    let patches: Vec<str> = []
+    let hidden: u64 = 0
+    make_parent(spare_index(c.home))?
+    let seen = scan(c.home, omarchy, extra, spare_index(c.home))
+    // Widgets and settings first, then apps, then what most people leave out.
+    seen.sort_by { (a: Found, b: Found) -> Ordering => rank(a.item).cmp(rank(b.item)) }
     let labels: Vec<str> = []
     let ticked: Vec<str> = []
-    for f in scan(c.home, omarchy, extra) {
+    for f in seen {
         let id = f.item.id()
         if !only.is_empty() && !only.contains(id) { continue }
+        if f.item.note == "system package" && !all && only.is_empty() && find_item(cat.items, id).is_none() {
+            hidden += 1
+            continue
+        }
         if !f.hold.is_empty() {
             out("Held back: $id (${f.hold})")
             continue
@@ -219,7 +246,7 @@ priv fn cmd_publish(c: Ctx, only: Vec<str>, dry: bool, yes: bool)
         let tag: str = "new"
         if find_item(cat.items, id) is .Some(at) {
             let old = cat.items[at].clone()
-            if !old.has_payload() || old.hash == f.item.hash { continue }
+            if old.hash == f.item.hash { continue }
             let st = status_of(c, old, synced)?
             if st is .Same | .Missing | .ChangedShared { continue }
             if old.kind == "file" && hash_text(rendered(c, old)?) != old.hash {
@@ -230,13 +257,15 @@ priv fn cmd_publish(c: Ctx, only: Vec<str>, dry: bool, yes: bool)
             tag = if tick { "edited here" } else if st is .ChangedBoth { "edited here and elsewhere. Publishing replaces the other edit" }
                 else { "differs from the shared copy. Publishing replaces it" }
         } else {
-            tick = f.item.note != "hardware-specific"
+            tick = rank(f.item) < 3
         }
         let l = label(f.item, tag)
         if tick || only.contains(id) { ticked.push(l.clone()) }
         labels.push(l)
         offers.push(f.item.clone())
+        patches.push(f.patch.clone())
     }
+    if hidden > 0 { out("Not shown: $hidden system packages (add --all to see them)") }
     if offers.is_empty() {
         out("Nothing new to share.")
         return
@@ -254,9 +283,10 @@ priv fn cmd_publish(c: Ctx, only: Vec<str>, dry: bool, yes: bool)
     for i in 0..offers.len() {
         if !chosen.contains(labels[i]) { continue }
         let it = offers[i].clone()
-        if it.has_payload() {
-            store_payload(c, it)?
-            note_synced(mut synced, Synced { id: it.id(), shared: it.hash.clone(), here: it.hash.clone() })
+        if it.has_payload() || it.from_git() {
+            store_payload(c, it, patches[i])?
+            let h: str = if it.hash.is_empty() { "none" } else { it.hash.clone() }
+            note_synced(mut synced, Synced { id: it.id(), shared: h.clone(), here: h })
         }
         set_choice(mut me, it.id(), true)
         if find_item(cat.items, it.id()) is .Some(at) { cat.items[at] = it } else { cat.items.push(it) }
@@ -365,6 +395,33 @@ priv fn place(c: Ctx, it: Item, backup: str) -> Synced needs { std.sys.Fs } fail
     Synced { id: it.id(), shared: it.hash.clone(), here: hash_text(text) }
 }
 
+/// Brings a git plugin or theme to its newest version and puts the shared edits on top.
+priv fn place_edits(c: Ctx, it: Item, backup: str) -> Synced needs { std.sys.Fs, std.sys.Process } fails { RosterError } {
+    let dir: str = "${c.home}/${it.checkout()}"
+    if !exists("$dir/.git") { fail err("it is not a git copy, so its edits were left alone") }
+    let spare = spare_index(c.home)
+    make_parent(spare)?
+    if !edits(dir, spare).is_empty() {
+        for rel in tree(dir) { copy_file("$dir/$rel", "$backup/${it.checkout()}/$rel")? }
+        if !show(["git", "-C", dir.clone(), "reset", "--quiet", "--hard", "@{u}"], "")
+            || !show(["git", "-C", dir.clone(), "clean", "--quiet", "-fd"], "") { fail err("git could not clear the old edits") }
+    }
+    let want: str = if it.hash.is_empty() { "none" } else { it.hash.clone() }
+    if !it.hash.is_empty() {
+        let patch: str = "${c.store}/${it.patch()}"
+        if hash_text(read_text(patch)?) != it.hash { fail err("the shared edits do not match the list") }
+        if ask(["git", "-C", dir.clone(), "apply", "--whitespace=nowarn", "--", patch.clone()]).is_none() {
+            // The saved edits may be older than the newest version here.
+            let _ = ask(["git", "-C", dir.clone(), "pull", "--quiet", "--ff-only"])
+            if ask(["git", "-C", dir.clone(), "apply", "--whitespace=nowarn", "--", patch]).is_none() {
+                fail err("installed, but the shared edits no longer fit its current version. Publish it again from the other computer")
+            }
+        }
+    }
+    let mine = edits(dir, spare)
+    Synced { id: it.id(), shared: want, here: if mine.is_empty() { "none" } else { hash_text(mine) } }
+}
+
 priv fn cmd_apply(c: Ctx, only: Vec<str>, dry: bool, yes: bool) -> u8
     needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { RosterError } {
     pull(c)?
@@ -381,7 +438,7 @@ priv fn cmd_apply(c: Ctx, only: Vec<str>, dry: bool, yes: bool) -> u8
         let line: str = match st {
             .Missing => match it.kind {
                 "custom" => "Run      ${it.id()}: ${it.source}",
-                "plugin" | "theme" => "Install  ${it.id()} from ${it.source}",
+                "plugin" | "theme" => "Install  ${it.id()} from ${it.source}${if it.hash.is_empty() { "" } else { " with shared edits" }}",
                 "file" | "folder" => "Add      ${it.id()}",
                 _ => "Install  ${it.id()}",
             },
@@ -425,6 +482,7 @@ priv fn cmd_apply(c: Ctx, only: Vec<str>, dry: bool, yes: bool) -> u8
         }
     }
     for it in todo {
+        if it.from_git() && exists("${c.home}/${it.checkout()}") { continue }
         let good: bool = match it.kind {
             "plugin" => show(["omarchy-plugin-add", it.source.clone(), "--enable", "--yes"], ""),
             "theme" => show(["git", "clone", "--quiet", "--", it.source.clone(), "${c.home}/.config/omarchy/themes/${it.name}"], ""),
@@ -434,6 +492,14 @@ priv fn cmd_apply(c: Ctx, only: Vec<str>, dry: bool, yes: bool) -> u8
         if !good { failed.push("${it.id()}: did not install") }
     }
     let backup = backup_dir(c.home)
+    for it in todo {
+        if !it.from_git() || !exists("${c.home}/${it.checkout()}") { continue }
+        let r: Result<Synced, RosterError> = try place_edits(c, it, backup)
+        match move r {
+            .Ok(s) => note_synced(mut synced, move s),
+            .Err(e) => failed.push("${it.id()}: ${e.msg}"),
+        }
+    }
     // Folders go first: the bar settings depend on which plugins are in place.
     for kind in ["folder", "file"] {
         for it in todo {
@@ -501,7 +567,7 @@ priv fn dispatch(args: Vec<str>) -> u8
     if !safe_name(cfg.name) { fail err("the computer name in ${config_path(home)} is not usable") }
     let c = Ctx { home: home.clone(), name: cfg.name.clone(), store: cfg.store.clone() }
     match verb {
-        "publish" => cmd_publish(c, rest, dry, yes)?,
+        "publish" => cmd_publish(c, std.sys.Env.var("OMARCHY_PATH") ?? "/usr/share/omarchy", rest, dry, yes, all)?,
         "connect" => cmd_connect(c, rest)?,
         "choose" => cmd_choose(c, all)?,
         "want" => cmd_mark(c, rest, true)?,

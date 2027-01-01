@@ -14,7 +14,7 @@ pub struct Item {
     pub source: str = "",
     /// Command that succeeds when a custom item is already installed.
     pub check: str = "",
-    /// Hash of the shared copy of a folder or file.
+    /// Hash of the shared copy of a folder or file, or of the saved edits to a plugin or theme.
     pub hash: str = "",
     pub note: str = "",
 }
@@ -40,6 +40,14 @@ pub struct Ctx { pub home: str, pub name: str, pub store: str }
 pub fn Item.id(it: Item) -> str { "${it.kind}:${it.name}" }
 
 pub fn Item.has_payload(it: Item) -> bool { it.kind == "file" || it.kind == "folder" }
+
+pub fn Item.from_git(it: Item) -> bool { it.kind == "plugin" || it.kind == "theme" }
+
+/// Where a git plugin or theme lives, below the home folder.
+pub fn Item.checkout(it: Item) -> str { ".config/omarchy/${it.kind}s/${it.name}" }
+
+/// Where the shared folder keeps the edits made to a plugin or theme.
+pub fn Item.patch(it: Item) -> str { "patches/${it.kind}/${it.name}.patch" }
 
 pub fn err(msg: str) -> RosterError { RosterError { msg: msg.clone() } }
 

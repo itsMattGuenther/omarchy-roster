@@ -10,6 +10,8 @@ git config --global user.name Test; git config --global user.email test@example.
 git config --global init.defaultBranch main
 git config --global url."$t/up/".insteadOf "https://plugins.test/"
 git init -q --bare "$t/hub.git"
+export OMARCHY_PATH="$t/stock"; mkdir -p "$t/stock/config/foot" "$t/stock/install"
+echo plain >"$t/stock/config/foot/foot.ini"; echo stock-app >"$t/stock/install/omarchy-base.packages"
 
 cat >"$t/bin/pacman" <<'S'
 #!/bin/bash
@@ -50,12 +52,12 @@ has() { grep -qF -- "$2" <<<"$1" || { echo "MISSING: $2"; echo "--- in:"; echo "
 none() { if grep -rqF --exclude-dir=.git -- "$1" "$2"; then echo "FOUND $1 in $2"; exit 1; fi; }
 hasnt() { ! grep -qF -- "$2" <<<"$1" || { echo "UNEXPECTED: $2"; echo "$1"; exit 1; }; }
 
-git init -q "$t/up/yt"; echo '{"id":"acme.music"}' >"$t/up/yt/manifest.json"
+git init -q "$t/up/yt"; printf 'Color\nrest\n' >"$t/up/yt/W.qml"; echo '{"id":"acme.music"}' >"$t/up/yt/manifest.json"
 git -C "$t/up/yt" add -A; git -C "$t/up/yt" commit -qm x
 
 # Desktop
 d=$t/desk/.config; mkdir -p "$d/hypr" "$d/omarchy/plugins/"{me.weather,acme.mixer} "$d/omarchy/hooks/post-boot.d" "$d/mise"
-printf 'example-app\nexample-paint\nnvidia-example\ngone\n' >"$t/desk/pkgs"
+printf 'example-app\nexample-paint\nnvidia-example\ngone\nsudo\npython-example\nstock-app\n' >"$t/desk/pkgs"
 git clone -q https://plugins.test/yt "$d/omarchy/plugins/acme.music"
 git -C "$d/omarchy/plugins/acme.music" remote set-url origin https://me:tok3n@plugins.test/yt
 echo '{"id":"me.weather"}' >"$d/omarchy/plugins/me.weather/manifest.json"
@@ -68,11 +70,18 @@ echo 'kb=us' >"$d/hypr/input.lua"
 echo 'api_key = "abcd1234abcd1234"' >"$d/mise/config.toml"
 printf '#!/bin/sh\n' >"$d/omarchy/hooks/post-boot.d/hi"; chmod +x "$d/omarchy/hooks/post-boot.d/hi"
 
+sed -i s/Color/Commons.Color/ "$d/omarchy/plugins/acme.music/W.qml"; echo new >"$d/omarchy/plugins/acme.music/Extra.qml"
+mkdir "$d/foot"; echo plain >"$d/foot/foot.ini"
+
 on desk init desktop "$t/hub.git" >/dev/null
 o=$(on desk publish --dry-run)
 has "$o" "[x] package:example-app"; has "$o" "[ ] package:nvidia-example"; has "$o" "[ ] file:.config/hypr/monitors.lua"
 has "$o" "Held back: file:.config/mise/config.toml"
+has "$o" "[x] plugin:acme.music  (with your edits)"; has "$o" "[ ] package:python-example"; has "$o" "Not shown: 1 system"
+hasnt "$o" package:sudo; hasnt "$o" stock-app; hasnt "$o" foot.ini; has "$(on desk publish --dry-run --all)" "[ ] package:sudo"
+[[ $(git -C "$d/omarchy/plugins/acme.music" status --porcelain | wc -l) == 2 ]]
 on desk publish --yes >/dev/null
+hasnt "$(on desk publish --dry-run)" plugin:acme.music
 on desk custom dictate 'test -e ~/dictate' 'touch ~/dictate' >/dev/null
 s=$t/desk/.local/share/omarchy-roster
 [[ -f $s/files/.config/omarchy/plugins/me.weather/W.qml ]]
@@ -98,9 +107,17 @@ grep -qx example-paint "$t/lap/pkgs"
 [[ $(cat "$t/lap/.local/state/omarchy-roster/backups/1/.config/hypr/input.lua") == kb=de ]]
 [[ $(cat "$l/hypr/autostart.lua") == 'bt()' ]]
 [[ -x $l/omarchy/hooks/post-boot.d/hi ]]; [[ ! -e $t/lap/dictate ]]
+m=omarchy/plugins/acme.music; diff -r -x .git "$d/$m" "$l/$m"
 grep -q acme.music "$l/omarchy/shell.json"; none mixer "$l/omarchy/shell.json"
 on lap skip package:gone >/dev/null
 has "$(on lap apply --yes)" "everything on its list"
+
+# Newer edits to a plugin follow, and the old copy is kept
+echo more >>"$d/$m/Extra.qml"; on desk publish --yes >/dev/null
+has "$(on lap status)" "plugin:acme.music: newer copy available"
+on lap apply --yes >/dev/null; diff -r -x .git "$d/$m" "$l/$m"
+grep -rqx new "$t"/lap/.local/state/omarchy-roster/backups/*/.config/$m/Extra.qml
+has "$(on lap status)" "plugin:acme.music: up to date"
 
 # An edit on the laptop is never overwritten, and a partial file is never shared
 echo 'kb=fr' >"$l/hypr/input.lua"; echo 'extra()' >>"$l/hypr/autostart.lua"

@@ -49,7 +49,7 @@ After that, run `publish` where you change something and `apply` where you want 
 | Kind | What | How it gets to another computer |
 |---|---|---|
 | `package`, `aur` | Apps you installed beyond the Omarchy standard set | Omarchy's own package commands |
-| `plugin`, `theme` | Ones that came from git | Cloned from the same address |
+| `plugin`, `theme` | Ones that came from git | Cloned from the same address, with your own edits put on top |
 | `folder` | Your own plugins and themes | Copied |
 | `file` | Hyprland, Omarchy, terminal and mise settings | Copied |
 | `custom` | Anything else | The install command you give it |
@@ -83,7 +83,7 @@ In `shell.json`, widgets for plugins a computer does not have are left out autom
 - `apply` shows its plan and asks first. Old files go to `~/.local/state/omarchy-roster/backups/`.
 - A file you edited is left alone until you publish it or name it in `apply`.
 - Files that look like they hold a key, token or password are held back. This is a guess based on names and contents, so keep the repo private and read the list before you share.
-- Hardware-specific items start unticked.
+- System packages are left out. Hardware-specific items and supporting packages start unticked.
 - Skipping an item never uninstalls or deletes it.
 - Anyone who can write to the repo can change what your computers install. Treat access to it like access to the computers.
 

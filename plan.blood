@@ -41,6 +41,8 @@ pub fn note_synced(mut all: Vec<Synced>, move s: Synced) {
     all.push(move s)
 }
 
+pub fn spare_index(home: str) -> str { "$home/.local/state/omarchy-roster/spare-index" }
+
 /// Ids of the added plugins this computer has.
 pub fn plugins_here(home: str) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
@@ -66,6 +68,14 @@ pub fn status_of(c: Ctx, it: Item, synced: Vec<Synced>) -> Status
         _ => exists("${c.home}/${it.name}"),
     }
     if !there { return .Missing }
+    if it.from_git() {
+        let dir: str = "${c.home}/${it.checkout()}"
+        // An empty answer means missing, so no edits needs a word of its own.
+        let mine = if exists("$dir/.git") { edits(dir, spare_index(c.home)) } else { "" }
+        let here: str = if mine.is_empty() { "none" } else { hash_text(mine) }
+        let want: str = if it.hash.is_empty() { "none" } else { it.hash.clone() }
+        return compare(here, want, want, last_synced(synced, it.id()))
+    }
     if !it.has_payload() { return .Same }
     let at: str = "${c.home}/${it.name}"
     let here = if it.kind == "file" { hash_text(read_text(at)?) } else { hash_tree(at)? }

@@ -32,6 +32,19 @@ test "private files are held back" {
     assert private_reason(".config/hypr/bindings.lua", "o.bind(\"SUPER + K\", \"Password manager\", \"1password\")").is_none()
 }
 
+test "a widget named after passwords is not private" {
+    assert private_reason("indicators/PasswordlessSudo.qml", "Item {}").is_none()
+    assert private_reason("x.qml", "key: ghp_abc").is_some()
+    assert private_reason("my-passwords.txt", "x").is_some()
+}
+
+test "packages are sorted by what they are for" {
+    for n in ["sudo", "limine", "omarchy-settings", "linux-omarchy", "pipewire-jack", "base"] { assert class_of(n) == .System }
+    for n in ["ollama-cuda", "lib32-nvidia-utils", "streamdeck-ui", "lib32-vulkan-radeon"] { assert class_of(n) == .Hardware }
+    for n in ["python-cffi", "gst-plugin-va", "xorg-xsetroot"] { assert class_of(n) == .Support }
+    for n in ["firefox", "libreoffice-fresh", "claude-code", "openai-codex"] { assert class_of(n) == .App }
+}
+
 test "names and addresses from the shared list are checked" {
     assert safe_rel(".config/hypr/input.lua")
     assert !safe_rel("../x") && !safe_rel("/etc/x") && !safe_rel("a//b") && !safe_rel("a/.git/hooks")
