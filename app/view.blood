@@ -453,14 +453,15 @@ fn share_state(s: App, o: Offers, mut v: ui.View<Msg>) {
             sign(mut v, if calm { "󰄬" } else { "󰕒" }, c, 20.0)
             v.col("t", ui.Box { gap: 3.0 }) { mut v =>
                 let hub = if r.place.is_empty() { "the shared list" } else { r.home() }
+                let by_hand: str = if o.by_hand.is_empty() { "" } else { " ${o.by_hand.len()} installed by hand cannot be sent yet." }
                 let extra: u64 = 0
                 for i in o.items { if i.tag == "new" && i.ticked { extra += 1 } }
                 let text: str = if first { "Nothing from here is on $hub yet." }
                     else if changed > 0 { "${plural(changed, "item", "items")} changed here since you last sent ${if changed == 1 { "it" } else { "them" }}." }
                     else { "${plural(r.items.len(), "item is", "items are")} on $hub and up to date." }
                 let next: str = if first || changed > 0 { "Nothing is sent by itself. Check the ticks, then press Send." }
-                    else if extra > 0 { "${plural(extra, "more item is", "more items are")} only on this computer. Tick what to send." }
-                    else { "Change or install something, and it shows up here to send." }
+                    else if extra > 0 { "${plural(extra, "more item is", "more items are")} only on this computer. Tick what to send.${by_hand}" }
+                    else { "Change or install something, and it shows up here to send.$by_hand" }
                 line(mut v, "a", text, p.text, 13.0, BOLD)
                 line(mut v, "b", next, p.dim, 12.0, PLAIN)
             }

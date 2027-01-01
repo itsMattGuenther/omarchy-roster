@@ -217,7 +217,7 @@ pub fn by_hand(home: str, omarchy: str) -> Vec<Loose> needs { std.sys.Fs } {
     let used: str = ""
     for e in list("$home/.local/share/applications") {
         if !e.name.ends_with(".desktop") || junk(e.name) || e.name.starts_with("omarchy-roster") { continue }
-        if exists("$omarchy/applications/${e.name}") || exists("/usr/share/applications/${e.name}") { continue }
+        if exists("$omarchy/applications/${e.name}") || exists("$omarchy/default/applications/${e.name}") || exists("/usr/share/applications/${e.name}") { continue }
         let text = read_text("$home/.local/share/applications/${e.name}") ?? ""
         let run = launcher_key(text, "Exec")
         used.push("$run\n")
