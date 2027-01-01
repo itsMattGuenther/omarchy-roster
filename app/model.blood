@@ -75,6 +75,42 @@ pub fn listed(names: Vec<str>) -> str {
     out
 }
 
+/// Ids in lines of `across`, each list starting on a new line.
+pub fn lines_of(lists: Vec<Vec<str>>, across: u64) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    for ids in lists {
+        let now: Vec<str> = []
+        for id in ids {
+            now.push(id.clone())
+            if now.len() >= across { out.push(now); now = [] }
+        }
+        if !now.is_empty() { out.push(now) }
+    }
+    out
+}
+
+/// Where the arrow keys go next. Down and up keep the column where the next line has one.
+pub fn step(lines: Vec<Vec<str>>, from: str, to: Step) -> Option<str> {
+    if lines.is_empty() { return .None }
+    for y in 0..lines.len() {
+        for x in 0..lines[y].len() {
+            if lines[y][x] != from { continue }
+            let (ny, nx) = match to {
+                .Down => (if y + 1 < lines.len() { y + 1 } else { y }, x),
+                .Up => (if y > 0 { y - 1 } else { 0 }, x),
+                .Right => (y, x + 1),
+                .Left => (y, if x > 0 { x - 1 } else { 0 }),
+            }
+            let last = lines[ny].len() - 1
+            return .Some(lines[ny][if nx > last { last } else { nx }].clone())
+        }
+    }
+    .Some(lines[0][0].clone())
+}
+
+@derive(Copy, Eq)
+pub enum Step { Up, Down, Left, Right }
+
 /// 0 plugins and themes, 1 settings, 2 apps, 3 other.
 pub fn group_of(kind: str) -> u64 {
     match kind {

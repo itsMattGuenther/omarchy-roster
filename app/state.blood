@@ -36,7 +36,7 @@ pub enum Msg {
     UseGithub(bool)
     SetUp
     SignIn
-    Move(bool)
+    Move(Step)
     Find
     Quit
 }
@@ -62,8 +62,10 @@ pub struct App {
     pub name: str = ""
     pub address: str = ""
     pub github: bool = true
-    /// The ids on screen, for the arrow keys.
-    pub cursor: u64 = 0
+    /// The row the arrow keys are on.
+    pub cursor: str = ""
+    /// How many items fit side by side.
+    pub across: u64 = 1
     pub queue: Vec<Task> = []
     pub busy: bool = false
     /// Checks left while a terminal window does part of the work.
@@ -125,15 +127,21 @@ fn change(mut s: App, kind: JobKind, doing: str, words: Vec<str>) {
     s.check()
 }
 
-/// The ids of the rows on screen, in order.
-pub fn App.shown(s: App) -> Vec<str> {
-    let out: Vec<str> = []
+/// The ids on screen as they are laid out.
+pub fn App.lines(s: App) -> Vec<Vec<str>> {
+    let lists: Vec<Vec<str>> = []
     if s.page is .Share {
-        if s.offers is .Some(o) { for i in o.items { if matches(title_of(i.kind, i.name), i.id, s.query) { out.push(i.id.clone()) } } }
-        return out
+        let ids: Vec<str> = []
+        if s.offers is .Some(o) { for i in o.items { if matches(title_of(i.kind, i.name), i.id, s.query) { ids.push(i.id.clone()) } } }
+        lists.push(ids)
+    } else {
+        for part in s.parts() {
+            let ids: Vec<str> = []
+            for i in part.rows { ids.push(i.id.clone()) }
+            lists.push(ids)
+        }
     }
-    for part in s.parts() { for i in part.rows { out.push(i.id.clone()) } }
-    out
+    lines_of(lists, s.across)
 }
 
 /// The new items on screen. Tick all and Ignore all touch only these.
@@ -190,11 +198,11 @@ pub fn App.update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Go(p) => {
             s.page = p
             s.query = ""
-            s.cursor = 0
+            s.cursor = ""
             if p is .Share && s.offers.is_none() { s.look() }
         }
         .Refresh => if s.page is .Share { s.look() } else { s.check() },
-        .Search(q) => { s.query = q; s.cursor = 0 }
+        .Search(q) => { s.query = q; s.cursor = "" }
         .Flip(id) => if row_of(s, id) is .Some(r) { flip(r, mut s.edits) },
         .FlipOffer(id) => {
             for i in 0..s.picks.len() {
@@ -258,11 +266,15 @@ pub fn App.update(mut s: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             s.task(.Init, ["init", s.name.trim(), if s.github { "github" } else { s.address.trim() }])
         }
         .SignIn => s.terminal("gh auth login -h github.com -p https -w && gh auth setup-git"),
-        .Move(down) => {
-            let ids = s.shown()
-            if ids.is_empty() || !(s.sheet is .None) { return }
-            if down { if s.cursor < ids.len() { s.cursor += 1 } } else if s.cursor > 1 { s.cursor -= 1 }
-            cmds.focus(ui.key("root").child("body").child("main").child("list").child(ids[s.cursor - 1]))
+        .Move(to) => {
+            let lines = s.lines()
+            let .Some(id) = step(lines, s.cursor, to) else { return }
+            for l in lines {
+                if l.contains(id) {
+                    cmds.focus(ui.key("root").child("body").child("main").child("list").child("l ${l[0]}").child(id))
+                }
+            }
+            s.cursor = id
         }
         .Find => cmds.focus(ui.key("root").child("body").child("main").child("head").child("find")),
         .Quit => cmds.quit(),
@@ -312,6 +324,7 @@ pub fn App.finish(mut s: App, o: Outcome) {
         }
         .UndoPlan => {
             s.take_log(o.out)
+            if !o.ok { s.log = [complaint(o.err)] }
             s.sheet = .Undo
         }
         .Init => if o.ok { s.trouble = .None; s.check() } else { s.note = complaint(o.err) },

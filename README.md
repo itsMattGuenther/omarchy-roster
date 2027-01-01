@@ -36,12 +36,14 @@ To remove it, run `~/.local/lib/omarchy-roster/install.sh --remove`. That keeps 
 
 ## The window
 
+![The omarchy-roster window, with a list of apps and settings to tick](docs/window.png)
+
 - **Waiting** shows what changed and what is new. Tick what this computer should have, save, then review and apply.
 - **Everything**, or one kind of item, shows the whole list. Untick something to ignore it here.
 - **Share from here** puts this computer's apps, plugins and settings on the shared list.
 - **Undo last apply** puts back the files it replaced.
 
-Installing apps opens a terminal window, because that asks for your password. Keys: arrows or `j` and `k` to move, space to tick, `/` to search, Ctrl+R to check again, Ctrl+Q to close.
+Installing apps opens a terminal window, because that asks for your password. Keys: arrows to move (or `j` and `k`), space to tick, `/` to search, Ctrl+R to check again, Ctrl+Q to close.
 
 The window does not work with screen readers yet. The terminal command does everything it does.
 

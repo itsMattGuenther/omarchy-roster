@@ -48,3 +48,14 @@ test "complaints and shell words" {
     assert complaint("x\nomarchy-roster: could not reach it\n") == "Could not reach it"
     assert quoted("a'b c") == "'a'\\''b c'"
 }
+
+test "arrows follow the columns on a wide window" {
+    let g = lines_of([["a", "b", "c"], ["d"]], 2)
+    assert g.len() == 3
+    assert step(g, "", .Down) == .Some("a")
+    assert step(g, "b", .Down) == .Some("c")
+    assert step(g, "a", .Right) == .Some("b")
+    assert step(g, "c", .Down) == .Some("d")
+    assert step(g, "d", .Down) == .Some("d")
+    assert step(g, "a", .Left) == .Some("a")
+}

@@ -85,12 +85,14 @@ fn keys(s: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
     v.key(.Char { ch: 'r' }, ui.Mods { cmd: true }, .Refresh)
     if !(s.sheet is .None) { return }
-    v.key(.Down, ui.Mods {}, .Move(true))
-    v.key(.Up, ui.Mods {}, .Move(false))
+    v.key(.Down, ui.Mods {}, .Move(.Down))
+    v.key(.Up, ui.Mods {}, .Move(.Up))
+    v.key(.Left, ui.Mods {}, .Move(.Left))
+    v.key(.Right, ui.Mods {}, .Move(.Right))
     v.key(.Char { ch: '/' }, ui.Mods {}, .Find)
     v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Find)
-    v.key(.Char { ch: 'j' }, ui.Mods {}, .Move(true))
-    v.key(.Char { ch: 'k' }, ui.Mods {}, .Move(false))
+    v.key(.Char { ch: 'j' }, ui.Mods {}, .Move(.Down))
+    v.key(.Char { ch: 'k' }, ui.Mods {}, .Move(.Up))
 }
 
 fn waiting_room(s: App, mut v: ui.View<Msg>) {
@@ -228,7 +230,10 @@ fn item_row(s: App, r: Row, mut v: ui.View<Msg>) {
             line(mut v, "t", title_of(r.kind, r.name), if on || r.is_new() { p.text } else { p.dim }, 13.0, PLAIN)
             let note: str = kind_word(r.kind, r.name)
             if !r.note.is_empty() { note.push(", ${r.note}") }
-            if !r.on.is_empty() { note.push(", for ${listed(r.on)}") }
+            let others: Vec<str> = []
+            let me: str = if s.report is .Some(all) { all.computer.clone() } else { "" }
+            for name in r.on { if name != me { others.push(name.clone()) } }
+            if !others.is_empty() { note.push(if r.want { ", also on " } else { ", on " }); note.push(listed(others)) }
             line(mut v, "k", note, p.faint, 11.0, PLAIN)
         }
         if s.edits.is_empty() && !s.busy && (r.todo == "decide" || r.todo == "publish") {
@@ -251,7 +256,8 @@ fn header(s: App, mut v: ui.View<Msg>, title: str, sub: str) {
         }
         let field = v.style(ui.Style { bg: .Some(p.raised), border_w: 1.0, border: .Some(p.line), pressed_border: .Some(p.accent), pad: ui.Insets.xy(12.0, 0.0), color: .Some(if s.query.is_empty() { p.faint } else { p.text }), caret_ink: .Some(p.accent), font: ui.Font.sized(12.5, PLAIN) })
         v.field("find", "Find", s.query, ui.FieldSpec { w: .Fixed(if slim(v) { 130.0 } else { 220.0 }), h: .Fixed(32.0), style: field }, { move t => .Search(t) })
-        button(mut v, p, "again", "󰑐", .Quiet, .Refresh)
+        let big = v.style(ui.Style { color: .Some(p.dim), hover_color: .Some(p.text), bg: .Some(ui.Color.clear()), hover_bg: .Some(p.raised), border_w: 1.0, border: .Some(ui.Color.clear()), pressed_border: .Some(p.accent), font: ui.Font { align: .Center, ..ui.Font.sized(19.0, PLAIN) }, text_trim: .Cap })
+        v.button_box("again", "󰑐", .Fixed(36.0), .Fixed(32.0), big, .Refresh)
     }
 }
 
@@ -278,7 +284,15 @@ fn main_side(s: App, mut v: ui.View<Msg>) {
                         word(mut v, "t", part.title, p.dim, 11.5, BOLD)
                         word(mut v, "n", "${part.rows.len()}", p.faint, 11.5, PLAIN)
                     }
-                    for r in part.rows { item_row(s, r, mut v) }
+                    let i: u64 = 0
+                    while i < part.rows.len() {
+                        v.row("l ${part.rows[i].id}", ui.Box { gap: 20.0 }) { mut v =>
+                            for at in i..i + s.across {
+                                if at < part.rows.len() { item_row(s, part.rows[at], mut v) } else { v.spacer("none $at", .Fill, .Fixed(1.0)) }
+                            }
+                        }
+                        i += s.across
+                    }
                 }
             }
         }
@@ -327,6 +341,25 @@ fn footer(s: App, c: Counts, mut v: ui.View<Msg>) {
     }
 }
 
+fn offer_row(s: App, i: Offer, mut v: ui.View<Msg>) {
+    let p = s.colors
+    let title = title_of(i.kind, i.name)
+    let on = s.picks.contains(i.id)
+    let st = v.style(ui.Style { hover_bg: .Some(ui.Color.mix_srgb(p.bg, p.text, 0.05)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(14.0, 0.0), border_w: 1.0, border: .Some(ui.Color.clear()), pressed_border: .Some(p.accent) })
+    v.row(i.id, ui.Box { h: .Fixed(50.0), align: .Center, gap: 14.0, style: st }) { mut v =>
+        v.on_click(.FlipOffer(i.id.clone()))
+        box_mark(mut v, p, on)
+        picture(mut v, p, glyph_of(i.kind, i.name), on)
+    v.col("names", ui.Box { gap: 1.0 }) { mut v =>
+            line(mut v, "t", title, if on { p.text } else { p.dim }, 13.0, PLAIN)
+            let note: str = kind_word(i.kind, i.name)
+            if !i.note.is_empty() { note.push(", ${i.note}") }
+            line(mut v, "k", note, p.faint, 11.0, PLAIN)
+        }
+        word(mut v, "tag", if i.tag == "new" { "not shared yet" } else { i.tag }, if i.tag == "new" { p.faint } else { p.warn }, 11.5, PLAIN)
+    }
+}
+
 fn share_page(s: App, mut v: ui.View<Msg>) {
     let p = s.colors
     header(s, mut v, "Share from here", "Put this computer's setup on your shared list")
@@ -347,23 +380,16 @@ fn share_page(s: App, mut v: ui.View<Msg>) {
         return
     }
     v.scroll("list", ui.Box { h: .Fill, pad: ui.Insets { left: 14.0, top: 0.0, right: 14.0, bottom: 20.0 } }) { mut v =>
-        for i in o.items {
-            let title = title_of(i.kind, i.name)
-            if !matches(title, i.id, s.query) { continue }
-            let on = s.picks.contains(i.id)
-            let st = v.style(ui.Style { hover_bg: .Some(ui.Color.mix_srgb(p.bg, p.text, 0.05)), bg: .Some(ui.Color.clear()), pad: ui.Insets.xy(14.0, 0.0), border_w: 1.0, border: .Some(ui.Color.clear()), pressed_border: .Some(p.accent) })
-            v.row(i.id, ui.Box { h: .Fixed(50.0), align: .Center, gap: 14.0, style: st }) { mut v =>
-                v.on_click(.FlipOffer(i.id.clone()))
-                box_mark(mut v, p, on)
-                picture(mut v, p, glyph_of(i.kind, i.name), on)
-            v.col("names", ui.Box { gap: 1.0 }) { mut v =>
-                    line(mut v, "t", title, if on { p.text } else { p.dim }, 13.0, PLAIN)
-                    let note: str = kind_word(i.kind, i.name)
-                    if !i.note.is_empty() { note.push(", ${i.note}") }
-                    line(mut v, "k", note, p.faint, 11.0, PLAIN)
+        let rows: Vec<Offer> = []
+        for i in o.items { if matches(title_of(i.kind, i.name), i.id, s.query) { rows.push(i.clone()) } }
+        let n: u64 = 0
+        while n < rows.len() {
+            v.row("l ${rows[n].id}", ui.Box { gap: 20.0 }) { mut v =>
+                for at in n..n + s.across {
+                    if at < rows.len() { offer_row(s, rows[at], mut v) } else { v.spacer("none $at", .Fill, .Fixed(1.0)) }
                 }
-                word(mut v, "tag", if i.tag == "new" { "not shared yet" } else { i.tag }, if i.tag == "new" { p.faint } else { p.warn }, 11.5, PLAIN)
             }
+            n += s.across
         }
         if !o.held.is_empty() {
             v.row("h held", ui.Box { h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v => word(mut v, "t", "Held back", p.dim, 11.5, BOLD) }
